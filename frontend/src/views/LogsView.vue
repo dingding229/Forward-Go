@@ -1,0 +1,859 @@
+<script setup lang="ts">
+import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
+import { logsApi, nodesApi, rulesApi } from '@/api'
+import { ApiError } from '@/api/client'
+import { copyText, formatTime } from '@/utils/format'
+import type {
+  AuditLogItem,
+  ConnLogItem,
+  NodeItem,
+  NodeLogLine,
+  RuleItem,
+  SystemLogItem,
+  TopIpItem,
+} from '@/types/api'
+import SvgIcon from '@/components/SvgIcon.vue'
+
+type LogTab = 'audit' | 'system' | 'node' | 'connections'
+
+const route = useRoute()
+const router = useRouter()
+const message = useMessage()
+const dialog = useDialog()
+
+const activeTab = ref<LogTab>('audit')
+const nodes = ref<NodeItem[]>([])
+const rules = ref<RuleItem[]>([])
+
+// 1. Audit logs
+const auditFilter = reactive({
+  action: '',
+  ip: '',
+  range: '24h' as '24h' | '7d' | '30d' | '90d',
+  page: 1,
+  size: 50,
+})
+const auditLoading = ref(false)
+const auditItems = ref<AuditLogItem[]>([])
+const auditTotal = ref(0)
+
+// 2. System logs
+const sysFilter = reactive({
+  level: '' as '' | 'info' | 'warn' | 'error',
+  q: '',
+  autoRefresh: true,
+})
+const sysLoading = ref(false)
+const sysLogs = ref<SystemLogItem[]>([])
+let sysTimer: number | null = null
+
+// 3. Node logs
+const nodeLogFilter = reactive({
+  nodeId: null as number | null,
+  ruleId: 0,
+  lines: 200,
+})
+const nodeLogLoading = ref(false)
+const nodeLogLines = ref<NodeLogLine[]>([])
+const nodeOfflineError = ref('')
+let nodeRequest = 0
+let ready = false
+
+// 4. Connection logs
+const connFilter = reactive({
+  nodeId: 0,
+  ruleId: 0,
+  ip: '',
+  range: '24h' as '24h' | '7d',
+  page: 1,
+  size: 100,
+})
+const connLoading = ref(false)
+const connItems = ref<ConnLogItem[]>([])
+const connTotal = ref(0)
+const topIps = ref<TopIpItem[]>([])
+
+const actionOptions = [
+  { label: '全部操作类型', value: '' },
+  { label: '登录 / 认证', value: 'auth' },
+  { label: '节点管理', value: 'node' },
+  { label: '规则管理', value: 'rule' },
+  { label: '被控更新', value: 'upgrade' },
+  { label: '备份恢复', value: 'backup' },
+  { label: '日志清理', value: 'logs' },
+]
+
+const auditRangeOptions = [
+  { label: '近 24 小时', value: '24h' },
+  { label: '近 7 天', value: '7d' },
+  { label: '近 30 天', value: '30d' },
+  { label: '近 90 天', value: '90d' },
+]
+
+const nodeOptions = computed(() =>
+  nodes.value.map((n) => ({
+    label: `${n.name}（${n.online ? '在线' : '离线'}）`,
+    value: n.id,
+  })),
+)
+
+const selectedNodeObj = computed(() => nodes.value.find((n) => n.id === nodeLogFilter.nodeId) || null)
+
+const nodeSourceOptions = computed(() => {
+  const list = [
+    { label: selectedNodeObj.value?.core_mode === 'merged' ? '全部来源' : '被控日志', value: 0 },
+  ]
+  if (selectedNodeObj.value?.core_mode === 'merged') {
+    return [...list, { label: '合并转发进程', value: -1 }]
+  }
+  const nodeRules = rules.value.filter((r) => r.node_id === nodeLogFilter.nodeId)
+  for (const r of nodeRules) {
+    list.push({ label: `规则 #${r.id} · ${r.name}`, value: r.id })
+  }
+  return list
+})
+
+const connNodeOptions = computed(() => [
+  { label: '全部节点', value: 0 },
+  ...nodes.value.map((n) => ({ label: n.name, value: n.id })),
+])
+
+const connRuleOptions = computed(() => {
+  const list = rules.value.filter((r) => !connFilter.nodeId || r.node_id === connFilter.nodeId)
+  return [
+    { label: '全部规则', value: 0 },
+    ...list.map((r) => ({ label: `${r.name}${r.conn_log ? '' : ' (未开启)'}`, value: r.id })),
+  ]
+})
+
+const maxIpCount = computed(() => Math.max(1, ...topIps.value.map((i) => i.count)))
+
+function rangeToFrom(r: '24h' | '7d' | '30d' | '90d'): number {
+  const now = Math.floor(Date.now() / 1000)
+  const map = { '24h': 86400, '7d': 86400 * 7, '30d': 86400 * 30, '90d': 86400 * 90 }
+  return now - map[r]
+}
+
+async function loadMeta() {
+  try {
+    const [n, r] = await Promise.all([nodesApi.list(), rulesApi.list()])
+    nodes.value = n
+    rules.value = r
+    if (nodeLogFilter.nodeId === null && n.length > 0) {
+      nodeLogFilter.nodeId = n[0].id
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function loadAudit() {
+  auditLoading.value = true
+  try {
+    const res = await logsApi.audit({
+      page: auditFilter.page,
+      size: auditFilter.size,
+      action: auditFilter.action || undefined,
+      ip: auditFilter.ip.trim() || undefined,
+      from: rangeToFrom(auditFilter.range),
+    })
+    auditItems.value = res.items || []
+    auditTotal.value = res.total || 0
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '加载操作审计失败')
+  } finally {
+    auditLoading.value = false
+  }
+}
+
+async function loadSystem(silent = false) {
+  if (!silent) sysLoading.value = true
+  try {
+    sysLogs.value = await logsApi.system({
+      level: sysFilter.level || undefined,
+      limit: 500,
+      q: sysFilter.q.trim() || undefined,
+    })
+  } catch (err) {
+    if (!silent) message.error(err instanceof Error ? err.message : '加载系统日志失败')
+  } finally {
+    sysLoading.value = false
+  }
+}
+
+async function loadNodeLogs() {
+  const request = ++nodeRequest
+  const { nodeId, ruleId, lines } = nodeLogFilter
+  nodeOfflineError.value = ''
+  nodeLogLines.value = []
+  nodeLogLoading.value = Boolean(nodeId)
+  if (!nodeId) return
+  try {
+    const res = await nodesApi.logs(nodeId, {
+      rule_id: ruleId > 0 ? ruleId : undefined,
+      source: ruleId === -1 ? 'core(merged)' : undefined,
+      lines,
+    })
+    if (request === nodeRequest) nodeLogLines.value = res.lines || []
+  } catch (err) {
+    if (request !== nodeRequest) return
+    if (err instanceof ApiError && err.status === 409) {
+      nodeOfflineError.value = err.message
+    } else {
+      message.error(err instanceof Error ? err.message : '拉取节点日志失败')
+    }
+  } finally {
+    if (request === nodeRequest) nodeLogLoading.value = false
+  }
+}
+
+async function loadConnections() {
+  connLoading.value = true
+  try {
+    const [detail, tops] = await Promise.all([
+      logsApi.connections({
+        node_id: connFilter.nodeId || undefined,
+        rule_id: connFilter.ruleId || undefined,
+        ip: connFilter.ip.trim() || undefined,
+        from: rangeToFrom(connFilter.range),
+        page: connFilter.page,
+        size: connFilter.size,
+      }),
+      logsApi.topIps({
+        node_id: connFilter.nodeId || undefined,
+        ip: connFilter.ip.trim() || undefined,
+        rule_id: connFilter.ruleId || undefined,
+        range: connFilter.range,
+      }),
+    ])
+    connItems.value = detail.items || []
+    connTotal.value = detail.total || 0
+    topIps.value = tops || []
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '加载连接日志失败')
+  } finally {
+    connLoading.value = false
+  }
+}
+
+function confirmClear(kind: 'audit' | 'connections') {
+  const label = kind === 'audit' ? '操作审计日志' : '连接日志'
+  const before = rangeToFrom(kind === 'audit' ? auditFilter.range : connFilter.range)
+  dialog.warning({
+    title: `清理${label}`,
+    content: `将删除 ${formatTime(before)} 之前的全部${label}，不受其他筛选条件限制。该操作会记入审计。`,
+    positiveText: '确认清理',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        const result = await logsApi.clear(kind, before)
+        message.success(`已清理 ${result.deleted} 条${label}`)
+        if (kind === 'audit') {
+          auditFilter.page = 1
+          loadAudit()
+        } else {
+          connFilter.page = 1
+          loadConnections()
+        }
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : '清理失败')
+      }
+    },
+  })
+}
+
+async function copyNodeLogs() {
+  const text = nodeLogLines.value
+    .map((l) => `${formatTime(l.ts)} [${l.source}${l.rule_id ? ` #${l.rule_id}` : ''}] ${l.text}`)
+    .join('\n')
+  const ok = await copyText(text)
+  if (ok) message.success('已复制节点日志')
+  else message.error('复制失败')
+}
+
+function switchTab(tab: LogTab) {
+  activeTab.value = tab
+  router.replace({ query: { ...route.query, tab } })
+  if (tab === 'audit') loadAudit()
+  else if (tab === 'system') loadSystem()
+  else if (tab === 'node') loadNodeLogs()
+  else if (tab === 'connections') loadConnections()
+}
+
+function syncSysTimer() {
+  if (sysTimer !== null) {
+    clearInterval(sysTimer)
+    sysTimer = null
+  }
+  if (activeTab.value === 'system' && sysFilter.autoRefresh) {
+    sysTimer = window.setInterval(() => loadSystem(true), 5_000)
+  }
+}
+
+watch([activeTab, () => sysFilter.autoRefresh], syncSysTimer)
+
+watch(
+  () => nodeLogFilter.nodeId,
+  () => {
+    nodeLogFilter.ruleId = 0
+    if (ready && activeTab.value === 'node') loadNodeLogs()
+  },
+)
+
+watch(() => connFilter.nodeId, () => {
+  if (!connRuleOptions.value.some((option) => option.value === connFilter.ruleId)) connFilter.ruleId = 0
+})
+
+function queryID(raw: unknown): number {
+  if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw)) return 0
+  const id = Number(raw)
+  return Number.isSafeInteger(id) ? id : 0
+}
+
+onMounted(async () => {
+  const qTab = route.query.tab as LogTab | undefined
+  if (qTab && ['audit', 'system', 'node', 'connections'].includes(qTab)) activeTab.value = qTab
+  const node = queryID(route.query.node_id)
+  if (activeTab.value === 'connections') connFilter.nodeId = node
+  else if (node) nodeLogFilter.nodeId = node
+  await loadMeta()
+  if (activeTab.value === 'connections') {
+    const rule = queryID(route.query.rule_id)
+    if (connRuleOptions.value.some((option) => option.value === rule)) connFilter.ruleId = rule
+  }
+  ready = true
+  if (activeTab.value === 'audit') loadAudit()
+  else if (activeTab.value === 'system') loadSystem()
+  else if (activeTab.value === 'node') loadNodeLogs()
+  else loadConnections()
+  syncSysTimer()
+})
+
+onUnmounted(() => {
+  ready = false
+  nodeRequest++
+  if (sysTimer !== null) clearInterval(sysTimer)
+})
+
+const auditTotalPages = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditFilter.size)))
+const connTotalPages = computed(() => Math.max(1, Math.ceil(connTotal.value / connFilter.size)))
+
+const auditColumns: DataTableColumns<AuditLogItem> = [
+  {
+    title: '时间',
+    key: 'ts',
+    width: 162,
+    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, formatTime(row.ts)),
+  },
+  { title: '用户', key: 'username', width: 92 },
+  {
+    title: '来源 IP',
+    key: 'ip',
+    width: 128,
+    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, row.ip || '-'),
+  },
+  {
+    title: '操作类型',
+    key: 'action',
+    width: 112,
+    render: (row) => h(NTag, { size: 'small', type: row.success ? 'info' : 'error', bordered: false, round: true }, () => row.action),
+  },
+  {
+    title: '对象',
+    key: 'target',
+    width: 110,
+    render: (row) => h('span', { class: 'mono', style: 'font-size: 12px' }, row.target_id ? `${row.target_type} #${row.target_id}` : row.target_type || '-'),
+  },
+  {
+    title: '详情',
+    key: 'detail',
+    minWidth: 240,
+  },
+  {
+    title: '结果',
+    key: 'success',
+    width: 72,
+    render: (row) => h(NTag, { size: 'small', type: row.success ? 'success' : 'error', bordered: false, round: true }, () => (row.success ? '成功' : '失败')),
+  },
+]
+
+const connColumns: DataTableColumns<ConnLogItem> = [
+  {
+    title: '时间',
+    key: 'ts',
+    width: 162,
+    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, formatTime(row.ts)),
+  },
+  { title: '规则', key: 'rule_name', minWidth: 120, ellipsis: { tooltip: true } },
+  { title: '节点', key: 'node_name', width: 110, ellipsis: { tooltip: true } },
+  {
+    title: '协议',
+    key: 'proto',
+    width: 74,
+    render: (row) => h(NTag, { size: 'small', bordered: false }, () => row.proto.toUpperCase()),
+  },
+  {
+    title: '来源 IP:端口',
+    key: 'src',
+    width: 175,
+    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, `${row.src_ip}:${row.src_port}`),
+  },
+]
+
+function formatAttrs(attrs?: Record<string, unknown>): string {
+  if (!attrs) return ''
+  return Object.entries(attrs)
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(' ')
+}
+</script>
+
+<template>
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">日志中心</h2>
+      <div class="page-sub">操作审计、面板系统日志、节点运行日志与规则连接明细</div>
+    </div>
+  </div>
+
+  <n-card size="small" class="fg-card">
+    <div class="log-tabs">
+      <button :class="['log-tab', { active: activeTab === 'audit' }]" @click="switchTab('audit')">操作审计</button>
+      <button :class="['log-tab', { active: activeTab === 'system' }]" @click="switchTab('system')">系统日志</button>
+      <button :class="['log-tab', { active: activeTab === 'node' }]" @click="switchTab('node')">节点日志</button>
+      <button :class="['log-tab', { active: activeTab === 'connections' }]" @click="switchTab('connections')">连接日志</button>
+    </div>
+
+    <!-- TAB 1: AUDIT -->
+    <div v-if="activeTab === 'audit'">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <n-select v-model:value="auditFilter.action" :options="actionOptions" size="small" style="width: 145px" />
+          <n-input v-model:value="auditFilter.ip" size="small" clearable placeholder="按来源 IP 筛选" style="width: 160px" />
+          <n-select v-model:value="auditFilter.range" :options="auditRangeOptions" size="small" style="width: 125px" />
+          <n-button size="small" type="primary" secondary :loading="auditLoading" @click="auditFilter.page = 1; loadAudit()">
+            查询
+          </n-button>
+        </div>
+        <n-button size="small" type="error" secondary @click="confirmClear('audit')">清理历史审计</n-button>
+      </div>
+
+      <n-data-table
+        :columns="auditColumns"
+        :data="auditItems"
+        :loading="auditLoading"
+        :row-key="(row: AuditLogItem) => row.id"
+        :scroll-x="960"
+        size="small"
+      />
+
+      <div class="pager">
+        <span>共 {{ auditTotal }} 条审计记录（默认保留 90 天）</span>
+        <div class="pager-btns">
+          <n-button size="tiny" :disabled="auditFilter.page <= 1" @click="auditFilter.page--; loadAudit()">上一页</n-button>
+          <span class="mono">{{ auditFilter.page }} / {{ auditTotalPages }}</span>
+          <n-button size="tiny" :disabled="auditFilter.page >= auditTotalPages" @click="auditFilter.page++; loadAudit()">下一页</n-button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: SYSTEM -->
+    <div v-else-if="activeTab === 'system'">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <div class="fg-seg">
+            <button :class="{ active: sysFilter.level === '' }" @click="sysFilter.level = ''; loadSystem()">全部</button>
+            <button :class="{ active: sysFilter.level === 'info' }" @click="sysFilter.level = 'info'; loadSystem()">INFO</button>
+            <button :class="{ active: sysFilter.level === 'warn' }" @click="sysFilter.level = 'warn'; loadSystem()">WARN</button>
+            <button :class="{ active: sysFilter.level === 'error' }" @click="sysFilter.level = 'error'; loadSystem()">ERROR</button>
+          </div>
+          <n-input
+            v-model:value="sysFilter.q"
+            size="small"
+            clearable
+            placeholder="搜索日志关键字..."
+            style="width: 210px"
+            @keyup.enter="loadSystem()"
+          />
+          <n-button size="small" secondary :loading="sysLoading" @click="loadSystem()">查询</n-button>
+        </div>
+        <div class="filter-group">
+          <span style="font-size: 12.5px; color: var(--fg-text-2)">自动刷新 (5s)</span>
+          <n-switch v-model:value="sysFilter.autoRefresh" size="small" />
+        </div>
+      </div>
+
+      <n-spin :show="sysLoading">
+        <div v-if="sysLogs.length > 0" class="fg-terminal">
+          <div v-for="(item, idx) in sysLogs" :key="idx" class="log-line">
+            <span class="log-ts">{{ formatTime(item.ts) }}</span>
+            <span :class="['lvl', `lvl-${item.level.toLowerCase()}`]">{{ item.level.toUpperCase() }}</span>
+            <span class="log-msg">{{ item.msg }}</span>
+            <span v-if="item.attrs && Object.keys(item.attrs).length" class="log-attrs">{{ formatAttrs(item.attrs) }}</span>
+          </div>
+        </div>
+        <n-empty v-else description="暂无匹配的系统日志" size="small" style="padding: 36px 0" />
+      </n-spin>
+      <div class="term-foot">面板内存环形缓冲保留最近 2000 条日志，注册密钥与重置码已自动脱敏为 ****。</div>
+    </div>
+
+    <!-- TAB 3: NODE -->
+    <div v-else-if="activeTab === 'node'">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <n-select
+            v-model:value="nodeLogFilter.nodeId"
+            :options="nodeOptions"
+            size="small"
+            placeholder="选择节点"
+            style="width: 195px"
+          />
+          <n-select
+            v-model:value="nodeLogFilter.ruleId"
+            :options="nodeSourceOptions"
+            size="small"
+            style="width: 195px"
+            @update:value="loadNodeLogs()"
+          />
+          <n-select
+            v-model:value="nodeLogFilter.lines"
+            :options="[
+              { label: '50 行', value: 50 },
+              { label: '100 行', value: 100 },
+              { label: '200 行', value: 200 },
+            ]"
+            size="small"
+            style="width: 100px"
+            @update:value="loadNodeLogs()"
+          />
+        </div>
+        <div class="filter-group">
+          <n-button size="small" secondary :loading="nodeLogLoading" @click="loadNodeLogs()">
+            <template #icon><SvgIcon name="refresh" :size="14" /></template>
+            刷新
+          </n-button>
+          <n-button size="small" type="primary" secondary :disabled="nodeLogLines.length === 0" @click="copyNodeLogs">
+            <template #icon><SvgIcon name="copy" :size="14" /></template>
+            复制
+          </n-button>
+        </div>
+      </div>
+
+      <n-spin :show="nodeLogLoading">
+        <div v-if="nodeOfflineError" class="offline-box">
+          <strong>节点当前离线</strong>
+          <p>{{ nodeOfflineError }}</p>
+        </div>
+        <div v-else-if="nodeLogLines.length > 0" class="fg-terminal">
+          <div v-for="(line, idx) in nodeLogLines" :key="idx" class="log-line">
+            <span class="log-ts">{{ formatTime(line.ts) }}</span>
+            <span :class="['lvl', line.source === 'agent' ? 'src-agent' : 'src-core']">
+              {{ line.source === 'agent' ? 'fwd-agent' : line.source === 'core(merged)' ? 'core(合并)' : `core #${line.rule_id}` }}
+            </span>
+            <span class="log-msg">{{ line.text }}</span>
+          </div>
+        </div>
+        <n-empty v-else description="暂无节点运行日志" size="small" style="padding: 36px 0" />
+      </n-spin>
+    </div>
+
+    <!-- TAB 4: CONNECTIONS -->
+    <div v-else>
+      <n-alert type="info" :bordered="false" style="margin-bottom: 14px">
+        仅记录已开启「记录连接日志」的规则 · 默认保留 7 天，每条规则最多保留最近 10 万条。
+      </n-alert>
+
+      <div class="filter-bar">
+        <div class="filter-group">
+          <n-select v-model:value="connFilter.nodeId" :options="connNodeOptions" size="small" style="width: 145px" />
+          <n-select v-model:value="connFilter.ruleId" :options="connRuleOptions" size="small" style="width: 175px" />
+          <n-input v-model:value="connFilter.ip" size="small" clearable placeholder="来源 IP 筛选" style="width: 155px" />
+          <n-select
+            v-model:value="connFilter.range"
+            :options="[
+              { label: '近 24 小时', value: '24h' },
+              { label: '近 7 天', value: '7d' },
+            ]"
+            size="small"
+            style="width: 120px"
+          />
+          <n-button size="small" type="primary" secondary :loading="connLoading" @click="connFilter.page = 1; loadConnections()">
+            查询
+          </n-button>
+        </div>
+        <n-button size="small" type="error" secondary @click="confirmClear('connections')">清理连接日志</n-button>
+      </div>
+
+      <div class="conn-grid">
+        <div class="top-ip-card">
+          <div class="top-ip-head">
+            <strong>来源 IP 聚合 Top</strong>
+            <n-tag size="tiny" :bordered="false">{{ connFilter.range === '24h' ? '近 24 小时' : '近 7 天' }}</n-tag>
+          </div>
+          <div v-if="topIps.length > 0">
+            <div v-for="item in topIps" :key="item.ip" class="ip-item">
+              <div class="ip-top">
+                <span class="mono" style="font-weight: 600">{{ item.ip }}</span>
+                <span class="mono" style="color: var(--fg-primary); font-weight: 600">{{ item.count }} 次</span>
+              </div>
+              <div class="ip-bar">
+                <i :style="{ width: `${Math.max(6, Math.round((item.count / maxIpCount) * 100))}%` }" />
+              </div>
+              <div class="ip-last">最后连接：{{ formatTime(item.last_seen) }}</div>
+            </div>
+          </div>
+          <n-empty v-else description="暂无聚合数据" size="small" style="padding: 24px 0" />
+        </div>
+
+        <div style="min-width: 0">
+          <n-data-table
+            :columns="connColumns"
+            :data="connItems"
+            :loading="connLoading"
+            :row-key="(row: ConnLogItem) => `${row.ts}-${row.rule_id}-${row.src_ip}-${row.src_port}`"
+            :scroll-x="680"
+            size="small"
+          />
+          <div class="pager">
+            <span>共 {{ connTotal }} 条连接明细</span>
+            <div class="pager-btns">
+              <n-button size="tiny" :disabled="connFilter.page <= 1" @click="connFilter.page--; loadConnections()">上一页</n-button>
+              <span class="mono">{{ connFilter.page }} / {{ connTotalPages }}</span>
+              <n-button size="tiny" :disabled="connFilter.page >= connTotalPages" @click="connFilter.page++; loadConnections()">下一页</n-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </n-card>
+</template>
+
+<style scoped>
+.log-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--fg-border);
+  margin-bottom: 16px;
+}
+
+.log-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-text-2);
+  padding: 8px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-bottom: -1px;
+  transition: all 0.15s;
+}
+
+.log-tab:hover {
+  color: var(--fg-text);
+}
+
+.log-tab.active {
+  color: var(--fg-primary);
+  border-bottom-color: var(--fg-primary);
+  font-weight: 600;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  font-size: 12.5px;
+  color: var(--fg-text-2);
+}
+
+.pager-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.log-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.log-line:last-child {
+  border-bottom: 0;
+}
+
+.log-ts {
+  color: var(--fg-term-muted);
+  flex-shrink: 0;
+  font-size: 11.5px;
+}
+
+.lvl {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.lvl-info {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.lvl-warn {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fbbf24;
+}
+
+.lvl-error {
+  background: rgba(248, 113, 113, 0.2);
+  color: #f87171;
+}
+
+.src-agent {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+.src-core {
+  background: rgba(129, 140, 248, 0.2);
+  color: #a5b4fc;
+}
+
+.log-msg {
+  color: #f1f5f9;
+}
+
+.log-attrs {
+  color: #94a3b8;
+  font-size: 11.5px;
+}
+
+.term-foot {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--fg-text-3);
+}
+
+.offline-box {
+  padding: 40px 20px;
+  text-align: center;
+  background: var(--fg-surface-2);
+  border: 1px dashed var(--fg-border);
+  border-radius: 10px;
+  color: var(--fg-text-2);
+}
+
+.offline-box strong {
+  display: block;
+  font-size: 14.5px;
+  color: var(--fg-text);
+  margin-bottom: 6px;
+}
+
+.offline-box p {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.conn-grid {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.top-ip-card {
+  border: 1px solid var(--fg-border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--fg-surface-2);
+}
+
+.top-ip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 13.5px;
+}
+
+.ip-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--fg-border-subtle);
+}
+
+.ip-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ip-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+}
+
+.ip-bar {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--fg-surface);
+  overflow: hidden;
+}
+
+.ip-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--fg-primary-grad);
+  border-radius: 99px;
+}
+
+.ip-last {
+  font-size: 11px;
+  color: var(--fg-text-3);
+}
+
+@media (max-width: 1100px) {
+  .conn-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 780px) {
+  .log-line {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+</style>

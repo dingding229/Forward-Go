@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1
+FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-build
+WORKDIR /work
+COPY . .
+RUN export NODE_OPTIONS=--max-old-space-size=768 UV_THREADPOOL_SIZE=2 npm_config_jobs=2; \
+    if [ -f frontend/package.json ]; then \
+      cd frontend && npm ci && npm run build; \
+    else \
+      mkdir -p frontend/dist && cp backend/web/dist/index.html frontend/dist/index.html; \
+    fi
+
+FROM frontend-build AS frontend-gzip
+RUN node <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+const { gzipSync, constants } = require('node:zlib');
+function compress(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) { compress(file); continue; }
+    if (!entry.isFile() || file.endsWith('.gz')) continue;
+    const data = fs.readFileSync(file);
+    const compressed = gzipSync(data, { level: constants.Z_BEST_COMPRESSION });
+    if (compressed.length < data.length) fs.writeFileSync(`${file}.gz`, compressed);
+  }
+}
+compress('frontend/dist');
+JS
+
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-build
+WORKDIR /src
+COPY backend/go.mod backend/go.sum ./
+RUN GOMAXPROCS=2 GOFLAGS=-p=2 go mod download
+COPY backend/ .
+RUN rm -rf web/dist && mkdir -p web/dist
+COPY --from=frontend-gzip /work/frontend/dist/ ./web/dist/
+ARG VERSION=0.2.3
+ARG AGENT_VERSION=0.2.3
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,id=forward-go-build,target=/root/.cache/go-build,sharing=locked \
+    set -eu; export CGO_ENABLED=0 GOMAXPROCS=2 GOFLAGS=-p=2; \
+    go test -p 2 -count=1 -run '^TestEmbeddedDist$' -v ./web; \
+    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -p 2 -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.agentVersion=${AGENT_VERSION}" -o /out/forward-go ./cmd/forward-go
+
+FROM alpine:3.20
+RUN apk add --no-cache tzdata ca-certificates
+COPY --from=go-build /out/forward-go /usr/local/bin/forward-go
+COPY dist/agent/ /opt/agent/
+COPY CHANGELOG.md /opt/forward-go/CHANGELOG.md
+RUN test -s /opt/agent/checksums.txt && test -s /opt/agent/signing.pub && test -s /opt/agent/trust-profile
+ENTRYPOINT ["/usr/local/bin/forward-go"]

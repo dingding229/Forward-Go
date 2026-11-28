@@ -1,0 +1,22 @@
+name: forward-go
+services:
+  panel:
+    image: ${IMAGE:-dingding229/forward-go:latest}
+    build:
+      context: .
+      args:
+        AGENT_VERSION: ${AGENT_VERSION:-0.2.3}
+    ports:
+      - "${PANEL_PUBLISH:-18888}:18888"
+    volumes:
+      - forward-go:/var/lib/forward-go
+    restart: unless-stopped
+    env_file:
+      - .env
+volumes:
+  forward-go:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${FORWARD_GO_DATA:-${PWD}/data}

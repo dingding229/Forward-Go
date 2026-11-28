@@ -1,0 +1,87 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -tags devkey ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=768
+      - run: npm audit --omit=dev
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck core/build.sh backend/internal/panel/install.sh
+      - name: Check product naming and release tree
+        run: |
+          if git grep -in 'rea[l]m' -- . ':!THIRD_PARTY_NOTICES.md' ':!core/build.sh'; then exit 1; fi
+          for p in design docs/tasks docs/PLAN.md docs/API-v2.md .env; do
+            if [ -n "$(git ls-files -- "$p")" ]; then echo "private path tracked: $p"; exit 1; fi
+          done
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - arch: arm64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add --toolchain stable '${{ matrix.target }}'
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cache/forward-go-core
+          key: core-${{ matrix.arch }}-${{ hashFiles('core/build.sh', 'core/prepare.py') }}
+      - run: core/build.sh '${{ matrix.arch }}' 'out/${{ matrix.arch }}'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/forward-go-target
+      - run: python3 core/smoke.py 'out/${{ matrix.arch }}/fwd-core'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.arch }}
+          path: out/${{ matrix.arch }}/fwd-core
+          if-no-files-found: error

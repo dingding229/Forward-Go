@@ -1,0 +1,287 @@
+# Forward-Go API 契约（v2）
+
+所有 REST 接口前缀 `/api`，JSON 收发，UTF-8。时间统一用 Unix 秒（整数）。流量单位统一为字节（int64）。
+
+## 通用
+- 鉴权：除第 1–2 节列出的公开认证接口与 `/api/agent/ws` 外，都要 `Authorization: Bearer <jwt>`。JWT 有效期 7 天，HS256，密钥由环境变量 `JWT_SECRET` 提供（未设置则首次启动随机生成并存库）。
+- 成功：HTTP 2xx，直接返回资源 JSON（不包 `data` 壳）。
+- 失败：HTTP 4xx/5xx，body `{"error": "人类可读的中文错误信息"}`。会话失效时返回 401；备份的再次认证失败也可能返回 401，应另行确认会话。
+- 列表接口直接返回数组。
+
+## 鉴权
+### POST /api/auth/login
+req `{"username":"admin","password":"..."}` → `{"token":"<jwt>","expires_at":1767000000}`
+- 管理员由首次注册创建；已有数据库的管理员保持不变。登录、注册与重置共用失败限速。
+
+### POST /api/auth/password
+req `{"old_password":"...","new_password":"..."}` → `{"ok":true}`
+
+### GET /api/auth/me
+→ `{"username":"admin"}`
+
+## 节点 Node
+对象：
+```json
+{
+  "id": 1,
+  "name": "香港-1",
+  "remark": "",
+  "token": "<节点令牌，仅详情或创建返回>",
+  "online": true,
+  "last_seen": 1767000000,
+  "agent_version": "agent 版本号",
+  "core_version": "2.9.6",
+  "upgrade": {"state":"idle","msg":"","target":"","updated_at":0},
+  "upgrade_available": false,
+  "ip": "agent 连入时的来源 IP",
+  "sys": {"cpu": 3.5, "mem_used": 123456789, "mem_total": 8000000000, "uptime": 123456, "load1": 0.1, "core_procs": 3, "core_rss": 12000000},
+  "core_mode": "per_rule",
+  "unhealthy_targets": 0,
+  "rule_count": 3,
+  "traffic_up": 0,
+  "traffic_down": 0,
+  "created_at": 1767000000
+}
+```
+- `sys` 来自 agent 心跳（离线时为最后一次值，可能为 null）。
+- `traffic_up` = 该节点所有规则 `traffic_up` 之和，`traffic_down` 同理。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/nodes | 列表（不含 token） |
+| POST | /api/nodes | req `{"name","remark","core_mode?"}` → 完整 Node（含 token） |
+| GET | /api/nodes/:id | 详情（含 token） |
+| PUT | /api/nodes/:id | req `{"name","remark","core_mode?"}` |
+| DELETE | /api/nodes/:id | 删除节点及其规则、流量记录；在线时先通知 agent 清空规则 |
+| POST | /api/nodes/:id/reset-token | 重新生成 token（旧 agent 连接立刻断开） → Node |
+| GET | /api/nodes/:id/install | → `{"install":"<一行安装命令>","uninstall":"<一行卸载命令>","arch":["amd64","arm64"]}`，已填好面板地址与 token（见“被控安装”） |
+
+## 转发规则 Rule
+对象：
+```json
+{
+  "id": 1,
+  "node_id": 1,
+  "name": "游戏加速",
+  "listen_port": 30001,
+  "listen_addr": "0.0.0.0",
+  "remote": "1.2.3.4:443",
+  "extra_remotes": ["5.6.7.8:443"],
+  "balance": "",
+  "protocol": "tcp+udp",
+  "listen_transport": "",
+  "remote_transport": "",
+  "enabled": true,
+  "conn_log": false,
+  "health_check": true,
+  "failover": false,
+  "targets_health": [],
+  "status": "running",
+  "status_msg": "",
+  "traffic_up": 0,
+  "traffic_down": 0,
+  "created_at": 1767000000,
+  "updated_at": 1767000000
+}
+```
+字段说明：
+- `remote` / `extra_remotes`：`host:port`，host 可以是 IPv4、`[IPv6]`、域名。
+- `balance`：空串或 fwd-core 支持的 `"roundrobin: 1, 1"` / `"iphash: 2, 1"` 等格式，仅在有 `extra_remotes` 时生效。
+- `protocol`：`tcp` | `udp` | `tcp+udp`。
+- `listen_transport` / `remote_transport`：高级选项，原样写入 fwd-core 配置（如 `ws;host=example.com;path=/chat`、`tls;sni=example.com`），空则不写。
+- `status`：`running` | `stopped` | `error` | `pending`（已下发未确认）。`status_msg` 为错误信息（如端口占用、fwd-core 退出日志最后一行）。
+- `traffic_up`：客户端→节点（入站，nft input dport 计数）；`traffic_down`：节点→客户端（出站，nft output sport 计数）。
+- 同一节点 `listen_port` 唯一（不同协议也不允许重复），范围 1-65535。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /api/rules?node_id=1 | 列表，node_id 可选 |
+| POST | /api/rules | 创建，body 为 Rule 的可写字段（name, node_id, listen_port, listen_addr, remote, extra_remotes, balance, protocol, listen_transport, remote_transport, enabled） |
+| PUT | /api/rules/:id | 修改（node_id 不可改） |
+| DELETE | /api/rules/:id | 删除 |
+| POST | /api/rules/:id/toggle | 启停切换 → Rule |
+| POST | /api/rules/:id/reset-traffic | 清零该规则流量 → Rule |
+
+写操作后面板立即把该节点的**完整规则集**推给 agent；agent 离线时规则 `status` 为 `pending`，上线后自动同步。
+
+## 统计
+### GET /api/stats/overview
+→
+```json
+{"node_total":3,"node_online":2,"rule_total":10,"rule_running":8,
+ "traffic_up":123,"traffic_down":456,"today_up":12,"today_down":34}
+```
+`today_*` 按服务器本地时区（环境变量 `TZ`，默认 Asia/Shanghai）自然日。
+
+### GET /api/stats/traffic?range=24h|7d|30d&node_id=&rule_id=
+→ `[{"t":1767000000,"up":123,"down":456}, ...]`
+- `24h` 按小时 24 个点；`7d` 按小时 168 个点；`30d` 按天 30 个点。没有数据的时段补 0。`node_id` / `rule_id` 都不传为全局。
+
+### GET /api/stats/top?range=24h|7d|30d&limit=10
+→ `[{"rule_id":1,"rule_name":"...","node_name":"...","up":1,"down":2}]` 按 up+down 降序。
+
+## 系统
+### GET /api/system/info
+→ `{"version":"0.1.0","core_version":"2.9.6","agent_version":"0.2.0","panel_url":"http://x.x.x.x:18888"}`
+`panel_url` 来自环境变量 `PANEL_URL`（安装命令里给 agent 用），未设置时用请求的 Host 推断。
+
+---
+
+# Panel <-> Agent 协议（WebSocket）
+- agent 连接：`GET {PANEL_URL}/api/agent/ws`，请求头 `Authorization: Bearer <node token>`。token 错误返回 401。同一节点新连接会踢掉旧连接。
+- 消息为 JSON 文本帧：`{"type":"...","data":{...}}`。
+- 断线后 agent 指数退避重连（1s→最多 30s）。**断线期间 agent 保持现有 fwd-core 转发进程继续运行**（面板挂了不影响转发），流量增量在本地累积，重连后补报。
+
+| type | 方向 | data |
+|---|---|---|
+| `hello` | A→P | `{"version","core_version","hostname","arch"}`，连上后第一帧（面板将 `version`、`core_version` 分别公布为节点的 `agent_version`、`core_version` 字段） |
+| `sync` | P→A | `{"rules":[{"id","listen_addr","listen_port","remote","extra_remotes","balance","protocol","listen_transport","remote_transport"}]}` 仅含 **enabled** 的规则，是完整期望集合；agent 对比当前进程做增删改 |
+| `status` | A→P | `{"rules":[{"id","status","msg"}]}` 每次 sync 处理完、以及某个 fwd-core 进程异常退出时发送 |
+| `report` | A→P | `{"sys":{...同 Node.sys},"traffic":[{"id":1,"up":100,"down":200}]}` 每 10 秒一次，traffic 为**自上次确认以来的增量** |
+| `ack` | P→A | `{"seq":n}` 对 report 的确认；report 带 `"seq":n`，agent 收到 ack 后才把这段增量从本地清掉，未 ack 的在下次一起报（防丢、防重） |
+
+协议表补充（字段可选，兼容不发送这些字段的 v1 实现）：
+
+| 消息 | 可选字段位置与语义 |
+|---|---|
+| `hello` | `data.upgrade_supported`：支持一键更新的 agent 发送 `true`；旧版被控需先执行一次安装命令更新服务与程序。 |
+| `hello` | `data.stream_id`：agent 首次初始化状态目录时生成的随机字符串，随状态持久化；同一状态目录重连、重启均保持不变，状态重建时生成新的值。面板按节点和 `stream_id` 记录已确认序号；省略时使用该节点的旧版默认流。 |
+| `sync` / `status` | 帧顶层 `revision`：面板为本连接的每份 `sync` 分配递增的正整数。agent 在同步结果与后续状态报告中回传对应的 `revision`；面板忽略已过期的非零版本。省略或为 0 时按旧版状态消息处理。 |
+
+- `report` 的 `seq` 在帧顶层，`ack` 的 `seq` 在 `data`。同一流内重发相同 `seq` 时保留原载荷；等待 ACK 期间采集到的新流量放入后续批次，不追加到原序号。面板完成事务后确认；已确认的 `seq` 再到达时仅重新确认，不重复计入流量。
+
+agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/data`）：`rules/<id>.toml`、`state.json`（未确认的流量增量、当前规则集），重启 agent 后用 state.json 恢复规则（不等面板）。
+
+## 流量统计实现要求（agent）
+- `nft` 表 `table inet fwd_agent`，链 `input`（`type filter hook input priority -150; policy accept;`）与 `output`（`hook output priority -150`），**只计数，不写 drop/accept 动作**，不影响宿主机已有防火墙。
+- 每条规则：`tcp dport <port> counter comment "r<id>-in"`、`udp dport ...`（按 protocol），output 链用 `sport`，comment `r<id>-out`。
+- 读取：`nft -j list table inet fwd_agent` 解析 counter bytes，与上一次读数做差得到增量；规则集变化重建表前先读一次计数，避免丢失。
+- agent 退出时删除该表；启动时如果残留先删再建。
+- 面板端把增量累加进 `rules.traffic_up/down`，同时写 `traffic_hourly(rule_id, hour_ts, up, down)`（UPSERT 累加）。保留 hourly 90 天，定时清理。
+
+---
+
+# 被控安装（v1.1 修订：被控不再使用 docker）
+
+- 被控是两个原生二进制，**被控侧所有可见命名都不含 `fwd-core`**：
+  - `fwd-agent`：agent 程序（独立的 Go main 包，`CGO_ENABLED=0` 静态编译）
+  - `fwd-core`：转发内核（即 fwd-core v2.9.6 官方 musl 静态二进制，改名存放）
+  - systemd 服务 `fwd-agent.service`；程序 `/usr/local/bin/fwd-agent`、`/usr/local/bin/fwd-core`；配置 `/etc/fwd-agent/agent.env`（`PANEL_URL`、`NODE_TOKEN`，权限 600）；状态目录 `/var/lib/fwd-agent`（规则配置为 `rules/<id>.toml`）；nft 表 `inet fwd_agent`，规则注释 `r<id>-in/out`；日志走 journald，标识 `fwd-agent`。
+  - agent 进程启动转发内核的子进程名为 `fwd-core`，命令行 `fwd-core -c /var/lib/fwd-agent/rules/<id>.toml`。
+- 面板镜像内置 amd64/arm64 两种架构的 `fwd-agent` 与 `fwd-core`，由面板直接分发，不依赖任何镜像仓库：
+  - `GET /agent/install.sh`：安装脚本（无需鉴权，脚本内不含任何 token）。
+  - `GET /agent/download/{fwd-agent|fwd-core}?arch=amd64|arm64`：下载二进制（无需鉴权）；响应头 `X-Checksum-Sha256`。
+  - `GET /agent/checksums.txt`：所有文件的 sha256。
+- 安装命令形如：`curl -fsSL {PANEL_URL}/agent/install.sh | bash -s -- --panel {PANEL_URL} --token {TOKEN}`
+  - 脚本：检查 root 与 systemd；识别架构（x86_64→amd64，aarch64→arm64，其它报错）；缺 `nft` 时用 apt/dnf/yum/apk 安装 nftables；下载两个二进制并校验 sha256；写 env 与 unit；`systemctl enable --now fwd-agent`；重复执行即升级/改 token（幂等）。
+  - unit 设置 `LimitNOFILE=1048576`、`Restart=always`、`RestartSec=3`。
+- 卸载命令：`curl -fsSL {PANEL_URL}/agent/install.sh | bash -s -- --uninstall`：停止并禁用服务、删除 nft 表、删除程序、配置与状态目录。
+
+---
+
+# 注册、恢复、备份、更新与安全
+
+## 1. 首次注册（替代环境变量管理员）
+- 面板启动时若库中没有管理员：生成一次性 **setup key**（32 位随机，base32 或 hex），以醒目格式打印到日志：`[Forward-Go] 首次注册密钥: XXXX（仅在完成注册前有效）`。每次启动未注册时重新生成并打印（旧的失效）。只存哈希。
+- `GET /api/auth/status`（无需鉴权）→ `{"initialized":false}`。前端据此在 `/login` 和 `/register` 之间跳转。
+- `POST /api/auth/register`（无需鉴权）req `{"setup_key","username","password"}` → `{"token","expires_at"}`。仅在未初始化时可用，否则 409。setup key 错误计入登录同一套失败限速（5 次/IP 锁 10 分钟）。注册成功后 key 立即作废。
+- 用户名 3–32 位 `[A-Za-z0-9_.-]`；密码 ≥ 8 位，不能与用户名相同。
+- 旧部署（库里已有管理员）升级后直接视为已初始化。
+
+## 2. 找回密码（日志一次性重置码）
+- `POST /api/auth/forgot`（无需鉴权，无请求体）→ 始终 `{"ok":true}`。面板生成 **重置码**（8 位数字 + 字母混合，排除易混字符），打印到日志：`[Forward-Go] 密码重置码: XXXX-XXXX（15 分钟内有效，仅可使用一次）`。限速：全局 60 秒最多生成 1 个，新码生成后旧码作废。只存哈希。
+- `POST /api/auth/reset`（无需鉴权）req `{"code","new_password"}` → `{"ok":true}`。码错误同样计入失败限速；单个码最多尝试 5 次后作废。成功后码作废。
+- 命令行兜底：`docker compose exec panel forward-go reset-password`，交互或 `--password` 参数直接重置（容器内执行即视为有服务器权限）。
+- **改密码 / 重置密码后，之前签发的所有 JWT 立即失效**（claims 里带 `ver`，与库中 `token_version` 比对）。
+
+## 3. 备份与恢复
+- `POST /api/backup/export` req `{"password":"当前管理员密码","include_traffic":true|false}` → 下载 `application/json`，文件名 `forward-go-backup-YYYYMMDD-HHMMSS.json`。内容：
+  ```json
+  {"format":"forward-go-backup","version":1,"created_at":0,"panel_version":"x",
+   "nodes":[{...含 token}],"rules":[...],"traffic_hourly":[...可选],"settings":{...}}
+  ```
+  不包含管理员密码哈希、JWT 密钥。需再次输入密码，因为备份含节点 token。
+- `POST /api/backup/import`（multipart，字段 `file`，外加 `password`）→ 校验格式与版本、所有字段按创建接口同样规则校验，**整体事务替换**节点、规则（和流量，若备份含有）。导入后在线 agent 用旧 token 的会被断开，重新按新数据连接；成功返回 `{"nodes":n,"rules":m}`。文件上限 50MB。
+- 设置页提供“导出备份”“导入恢复”（导入前二次确认，提示会覆盖现有数据）。
+
+## 4. 一键更新被控
+- 面板镜像内置的被控版本：`GET /api/system/info` 增加 `agent_version`。
+- 节点对象增加 `agent_version`（原 `version` 字段改名）、`upgrade`：`{"state":"idle|pending|downloading|installing|done|failed","msg":"","target":"版本","updated_at":0}`、`upgrade_available`（在线且面板内置版本严格更新）。
+- `POST /api/nodes/:id/upgrade` → Node；`POST /api/nodes/upgrade` req `{"ids":[...]}`（空数组 = 全部可升级在线节点）→ `{"queued":n}`。
+- WS 新消息：
+  - `upgrade` P→A `{"version","agent_sha256","core_sha256","arch_urls":{"amd64":{...},"arm64":{...}}}`：下载地址为面板 `/agent/download/...`（agent 只接受与其 `PANEL_URL` 同源的地址）。
+  - `upgrade_status` A→P `{"state","msg"}`。
+- agent 流程：下载到 `/var/lib/fwd-agent/update/` → 校验 sha256 → 新二进制执行 `--selftest`（打印版本并退出 0）→ 原子替换（rename，保留 `.bak`）→ 上报 `installing` → 退出，由 systemd `Restart=always` 拉起新版本 → 新版本连上后 hello 中版本一致，面板置 `done`。新版本启动 60 秒内若连续崩溃 3 次，systemd `ExecStartPre` 检测到 `.bak` 与失败标记则回滚（实现方式由开发决定，必须可测）。
+- 只更新 agent 且 `fwd-core` 文件不变时，重启或回滚会接管运行中的转发进程和计数。`fwd-core` 文件哈希变化时，按规则逐个重启转发进程。
+
+## 5. 安全基线（必须满足）
+- JWT：HS256，claims 含 `sub`、`exp`、`ver`；`JWT_SECRET` 未设置则随机 32 字节持久化在库。
+- 所有 token / key / 码比较使用常量时间比较。
+- 登录、注册、重置共用失败限速，按 IP（取 `RemoteAddr`；仅当环境变量 `TRUSTED_PROXIES` 包含来源时才信任 `X-Forwarded-For`）。
+- 响应头：`Content-Security-Policy`（`default-src 'self'`，按前端实际需要放宽 style）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`。
+- 请求体大小限制（JSON 1MB，备份导入 50MB），WS 单帧上限 1MB，读超时。
+- 规则字段严格校验：`listen_addr` 必须是合法 IP；`remote`/`extra_remotes` 只允许 `host:port`（host 为 IP、`[IPv6]` 或合法域名）；`balance` 只允许 `roundrobin|iphash` + 数字权重；`listen_transport`/`remote_transport` 只允许 fwd-core transport 语法字符集（字母数字及 `;=/.,:_-`），禁止换行和引号，防止配置注入。单节点规则数上限 1000。
+- agent 侧：只执行面板下发的结构化指令，不执行任意命令；下载只接受同源地址并校验 sha256；状态目录 0700，配置 0600。
+- 数据目录与 SQLite 文件权限 0600/0700；日志不打印 token、密码、JWT（注册 key 和重置码是唯一例外，因为这是设计上的取回渠道）。
+- 依赖：Go `govulncheck`、`npm audit --omit=dev` 在 CI 中执行，失败即阻断。
+
+## 6. 日志（四类）
+前端新增「日志」菜单，四个 Tab。所有日志接口需要登录。
+
+### 6.1 操作审计日志
+- 表 `audit_logs(id, ts, ip, username, action, target_type, target_id, detail, success)`，保留 90 天，定时清理。
+- 记录：登录成功/失败、注册、忘记密码请求、重置密码、改密码、CLI 重置、节点增删改/重置 token、规则增删改/启停/清零、备份导出/导入、被控更新（发起与结果）、日志清理。`detail` 为简短中文描述，**绝不包含密码、token、密钥、重置码**。
+- `GET /api/logs/audit?page=1&size=50&action=&ip=&from=&to=` → `{"total":n,"items":[...]}`，按时间倒序。
+
+### 6.2 面板系统日志
+- 面板进程内环形缓冲保存最近 2000 条 slog 记录（时间、级别、消息、关键字段），同时照常输出到 stdout。
+- 注册密钥与重置码在缓冲中**脱敏**为 `****`（只在 stdout/docker logs 中可见）。
+- `GET /api/logs/system?level=info|warn|error&limit=500&q=关键字` → `[{"ts","level","msg","attrs":{}}]`。
+
+### 6.3 节点运行日志
+- agent 自身日志用进程内环形缓冲保存最近 500 条；每条规则的 fwd-core 输出写到被控状态目录下 `logs/<id>.log`，查询返回最近最多 200 行。内核未逐行标注时间时，`ts` 使用该日志文件的最后写入时间。
+- WS：P→A `logs_request` `{"req_id","rule_id":0|id,"lines":200}`；A→P `logs_response` `{"req_id","lines":[{"ts","source":"agent|core","rule_id","text"}]}`。agent 只返回自己的缓冲或已知规则日志，不读任意文件。新版 hello 通过 `logs_supported: true` 声明支持；否则查询返回 409。每次响应最大 512 KiB。
+- `GET /api/nodes/:id/logs?rule_id=&lines=200` → 同步等待最多 10 秒，节点离线返回 409 `节点离线`。
+
+### 6.4 规则连接日志
+- 规则新增字段 `conn_log`（bool，默认 false），在规则表单中开关；开启后记录该规则每个新连接：`{ts, rule_id, proto, src_ip, src_port}`。
+- 采集方式由开发确定并在报告说明理由（候选：开启内核 info 级日志解析其连接日志行；或 nftables `ct state new` + 规则计数/日志；或 conntrack 事件）。要求：不影响转发性能，agent 单节点每秒最多上报 200 条，超出部分计数为 `dropped`。
+- agent 随 `report` 批量上报 `conns:[...]` 与本批次 `conns_dropped`；节点对象的 `conns_dropped` 是经过去重后的累计值。面板写表 `conn_logs`，保留 7 天、每条规则最多保留最近 10 万条。
+- `GET /api/logs/connections?node_id=&rule_id=&ip=&from=&to=&page=1&size=100` → `{"total","items":[{"ts","rule_id","rule_name","node_name","proto","src_ip","src_port"}]}`。
+- 前端提供按来源 IP 聚合视图：`GET /api/logs/connections/top-ips?rule_id=&range=24h` → `[{"ip","count","last_seen"}]`。
+
+### 6.5 清理
+- `DELETE /api/logs/{audit|connections}?before=<ts>`：手动清理 `ts < before` 的记录，未传 `before` 时默认为当前秒（本身记一条审计）。
+
+## 7. 签名分发
+
+- `/agent/checksums.txt` 含 `# version=<版本>`，各行依次为 `sha256`、`架构/程序`、`base64 签名`。
+- `GET /agent/download/fwd-agent?arch=amd64` 与 `fwd-core` 同理。加 `&sig=1` 获取分离签名：`版本 base64签名`。
+- 签名使用 Ed25519，签名消息是 `Forward-Go distribution v1`、程序名、架构、版本、SHA-256 小写摘要，各字段用换行分隔，末尾有换行。
+- `forward-go keygen` 生成签名密钥对；只把公钥放进项目。`fwd-agent verify <file> <sig>` 离线验签。首次安装需从可信 HTTPS 或其它独立可信渠道取得安装脚本及其公钥；不能用同一不可信连接取得脚本和公钥作为信任根。
+- 新版 agent 只接受更高的已签名更新；失败使用原有本地回滚。测试与正式使用不同的签名密钥，`edge` 安装明确指定 `--allow-dev-key`。
+
+## 8. 目标健康检查
+- 规则新增字段 `health_check`（bool，默认 true）、`failover`（bool，默认 false，仅在有 `extra_remotes` 时可开）。
+- agent 每 30 秒对每条开启健康检查的规则的每个目标做 TCP connect 探测（超时 3 秒；只做 TCP，UDP 规则也探测同端口 TCP，结果仅供参考并在界面标注），同一目标在多条规则中只探测一次。
+- `report` 增加 `health:[{"rule_id","target","ok":bool,"latency_ms":int,"err":"","ts"}]`（只上报变化或每 5 分钟一次全量）。
+- 规则对象增加 `targets_health:[{"target","ok","latency_ms","checked_at","err"}]`；面板保存 5 分钟粒度的延迟历史 24 小时：`GET /api/rules/:id/health?range=24h` → `[{"t","target","latency_ms","ok_ratio"}]`。
+- `failover=true` 时：某目标连续 3 次失败即从该规则生效配置中摘除，连续 2 次成功恢复；全部目标都失败时保持原配置不动。摘除/恢复会重启该规则的转发进程（合并模式下见第 9 节），并写审计日志和系统日志。
+- 目标状态变化写入系统日志；节点概览显示“异常目标数”。
+
+## 9. 合并运行模式（降低多规则内存占用）
+- 节点新增字段 `core_mode`：`per_rule`（默认，每条规则一个转发进程）| `merged`（该节点所有规则在同一个转发进程内）。`PUT /api/nodes/:id` 可修改，切换时 agent 重建进程（会短暂中断，界面二次确认）。
+- 合并模式下：
+  - 生成一份包含所有启用规则 endpoints 的配置；任何规则变化都重启该进程（界面在合并模式节点上编辑规则时提示“会短暂中断该节点全部规则”）。
+  - 启动前 agent 逐个检查监听端口可用性，被占用的规则不放入合并配置并标记 `error`（避免一条规则导致整个进程起不来）。
+  - 无缝更新/接管同样适用于合并进程。
+  - 规则内核日志无法按规则区分，节点日志中显示为 `source=core(merged)`。
+  - 规则 `status` 由合并进程状态决定。
+- 节点详情显示当前模式、转发进程数与总内存；规则数 > 100 且为 `per_rule` 时界面提示可切换合并模式。
+- `report.sys` 增加 `core_procs`、`core_rss`（所有转发进程 RSS 之和）。
+
+## 10. 版本信息
+
+- `GET /api/system/info` → `{"version","agent_version","core_version","panel_url","latest_version?","update_available"}`。
+- `GET /api/system/changelog?from=<版本>&to=<版本>` → `[{"version","date","sections":{"新功能":[...]}}]`。语义化版本范围左开右闭，两端可选。
+- 面板默认后台查询公开发布，可用 `CHECK_UPDATE=false` 关闭；失败不影响其他接口。

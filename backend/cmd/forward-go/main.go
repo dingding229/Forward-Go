@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"forward-go/internal/panel"
+	"forward-go/internal/seal"
+	"golang.org/x/term"
+)
+
+var version = "0.2.3"
+var agentVersion = "0.2.3"
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("[Forward-Go] 运行失败", "error", err)
+		os.Exit(1)
+	}
+}
+func run(args []string) error {
+	if len(args) == 0 || len(args) == 1 && args[0] == "panel" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return panel.Run(ctx, version, agentVersion)
+	}
+	if len(args) == 1 && args[0] == "keygen" {
+		pub, seed, err := seal.Keygen()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("public_key=%s\nprivate_seed=%s\n", pub, seed)
+		return nil
+	}
+	if args[0] != "reset-password" {
+		return errors.New("用法：forward-go [panel|reset-password|keygen]")
+	}
+	f := flag.NewFlagSet("reset-password", flag.ContinueOnError)
+	pw := f.String("password", "", "新密码，省略则交互输入")
+	if err := f.Parse(args[1:]); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return errors.New("不支持额外参数")
+	}
+	if *pw == "" {
+		fmt.Fprint(os.Stderr, "新管理员密码: ")
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return err
+		}
+		*pw = string(b)
+	}
+	if err := panel.ResetPassword(*pw); err != nil {
+		return err
+	}
+	fmt.Println("[Forward-Go] 密码已重置，旧登录已失效")
+	return nil
+}

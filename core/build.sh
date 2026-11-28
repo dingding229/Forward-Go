@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+arch=${1:?usage: core/build.sh ARCH OUT_DIR}
+out=${2:?output directory required}
+case "$arch" in
+    amd64) target=x86_64-unknown-linux-musl ;;
+    arm64) target=aarch64-unknown-linux-musl ;;
+    *) exit 2 ;;
+esac
+out=$(mkdir -p "$out" && cd "$out" && pwd)
+patch=$(cd "$(dirname "$0")" && pwd)/prepare.py
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+archive="$work/source.tar.gz"
+curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+    https://codeload.github.com/zhboner/realm/tar.gz/refs/tags/v2.9.6 -o "$archive"
+printf '%s  %s\n' 3d7c2c26165637d531d3d0bcbdf9f693e4e975c007df3d19c80dc41e6775f4f6 "$archive" | sha256sum -c -
+mkdir "$work/src"
+tar -xzf "$archive" -C "$work/src" --strip-components=1
+cd "$work/src"
+python3 "$patch"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
+export RUSTFLAGS="--remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo -C target-feature=+crt-static"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+cargo +stable zigbuild --locked --release --target "$target" --no-default-features --features default-ring
+install -m 0755 "$CARGO_TARGET_DIR/$target/release/fwd-core" "$out/fwd-core"
+if strings "$out/fwd-core" | grep -ic 'rea[l]m'; then
+    echo 'upstream name leaked into executable' >&2
+    exit 1
+fi
+readelf -h "$out/fwd-core" | grep 'Machine:'
+if readelf -l "$out/fwd-core" | grep -q 'INTERP'; then
+    echo 'unexpected dynamic loader' >&2
+    exit 1
+fi

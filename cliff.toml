@@ -1,0 +1,24 @@
+[changelog]
+header = "# Forward-Go 更新日志\n"
+body = """
+{% if version %}## [{{ version | trim_start_matches(pat=\"v\") }}] - {{ timestamp | date(format=\"%Y-%m-%d\") }}\n{% else %}## Unreleased\n{% endif %}
+{% for group, commits in commits | group_by(attribute=\"group\") %}
+### {{ group }}
+{% for commit in commits %}- {{ commit.message | trim }}
+{% endfor %}\n
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+tag_pattern = "v[0-9]+\\.[0-9]+\\.[0-9]+"
+commit_parsers = [
+  { message = "^feat", group = "新功能" },
+  { message = "^fix", group = "修复" },
+  { message = "^perf", group = "性能" },
+  { message = "^security", group = "安全" },
+  { message = "^docs|^chore", skip = true },
+]

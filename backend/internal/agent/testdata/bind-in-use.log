@@ -1,0 +1,8 @@
+fd: soft=1048576, hard=1048576
+log: level=off, output=stdout
+dns: mode=ipv4_and_ipv6, protocol=tcp+udp, min-ttl=0, max-ttl=86400, cache-size=32, servers=system
+inited: 127.0.0.1:30050 -> [127.0.0.1:18888]; options: ipv6-only=false, accept-mptcp=false; send-mptcp=false; send-proxy=false, send-proxy-version=2, accept-proxy=false, accept-proxy-timeout=5s; tcp-keepalive=15s[3] connect-timeout=5s, associate-timeout=30s; balance=off
+
+thread 'tokio-rt-worker' (38723) panicked at fwd-core/src/tcp/mod.rs:37:66:
+[tcp]failed to bind 127.0.0.1:30050: Address in use (os error 98)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
