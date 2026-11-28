@@ -52,7 +52,7 @@ edit('src/conf/net.rs', '    pub ipv6_only: Option<bool>,', '''    pub ipv6_only
     pub reuse_port: Option<bool>,''')
 edit('src/conf/net.rs', 'no_tcp, use_udp, ipv6_only,', 'no_tcp, use_udp, ipv6_only, reuse_port,')
 edit('src/conf/net.rs', '            bind_interface: None,\n        };', '''            bind_interface: None,
-            reuse_port: self.reuse_port.unwrap_or_else(|| std::env::var("FWD_CORE_REUSE_PORT").as_deref() == Ok("1")),
+            reuse_port: self.reuse_port.unwrap_or_else(|| matches!(std::env::var("FWD_CORE_REUSE_PORT").as_deref(), Ok("1"))),
         };''')
 for method in ('rst', 'take'):
     edit('src/conf/net.rs', f'{method}!(self, ipv6_only, other);', f'{method}!(self, ipv6_only, other);\n        {method}!(self, reuse_port, other);')

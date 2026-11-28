@@ -63,7 +63,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup target add --toolchain stable '${{ matrix.target }}'
+      - run: rustup toolchain install nightly-2026-11-25 --profile minimal --target '${{ matrix.target }}'
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1

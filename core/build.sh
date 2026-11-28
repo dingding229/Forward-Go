@@ -22,7 +22,7 @@ python3 "$patch"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo -C target-feature=+crt-static"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-cargo +stable zigbuild --locked --release --target "$target" --no-default-features --features default-ring
+cargo +nightly-2026-11-25 zigbuild --locked --release --target "$target" --no-default-features --features default-ring
 install -m 0755 "$CARGO_TARGET_DIR/$target/release/fwd-core" "$out/fwd-core"
 if strings "$out/fwd-core" | grep -ic 'rea[l]m'; then
     echo 'upstream name leaked into executable' >&2
