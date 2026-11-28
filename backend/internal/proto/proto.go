@@ -22,6 +22,7 @@ func New(kind string, data any) Message {
 type Hello struct {
 	Version          string `json:"version"`
 	CoreVersion      string `json:"core_version"`
+	CoreRolling      bool   `json:"core_rolling,omitempty"`
 	Arch             string `json:"arch"`
 	Hostname         string `json:"hostname"`
 	UpgradeSupported bool   `json:"upgrade_supported,omitempty"`

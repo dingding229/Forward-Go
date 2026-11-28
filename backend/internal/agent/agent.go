@@ -157,6 +157,7 @@ func Run(ctx context.Context, version string) (err error) {
 	a.sampler.read()
 	host, _ := os.Hostname()
 	hello := proto.Hello{Version: version, UpgradeSupported: true, LogsSupported: true, MergedSupported: true, Hostname: host, Arch: runtime.GOARCH, Stream: a.state.Stream}
+	hello.CoreRolling = len(a.oldCoreWorkers()) > 0
 	netCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	events := make(chan networkEvent, 32)
@@ -295,6 +296,7 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 	var coreQueue []int64
 	var coreWorker *worker
 	rollingStartup := false
+	var startupResult string
 	coreFailed := false
 	advanceCore := func() {
 		coreWorker = nil
@@ -334,6 +336,17 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 		}
 		if rollingStartup {
 			rollingStartup = false
+			startupResult = "done"
+			if coreFailed {
+				startupResult = "failed"
+			}
+			if active != nil {
+				msg := ""
+				if coreFailed {
+					msg = "部分规则未能用新内核启动"
+				}
+				sendUpgrade(startupResult, msg)
+			}
 			return
 		}
 		if coreFailed {
@@ -475,6 +488,12 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 				if isNew {
 					if m, err := a.updater.read(); err == nil && m.Phase == "failed" {
 						sendUpgrade("failed", "新版本启动失败，已回滚")
+					} else if startupResult != "" {
+						msg := ""
+						if startupResult == "failed" {
+							msg = "部分规则未能用新内核启动"
+						}
+						sendUpgrade(startupResult, msg)
 					}
 					report()
 				}

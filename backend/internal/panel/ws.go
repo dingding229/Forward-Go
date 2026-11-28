@@ -222,7 +222,7 @@ func (s *server) agentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = s.db.Exec(`UPDATE nodes SET last_seen=?,agent_version=?,core_version=?,ip=? WHERE id=?`, time.Now().Unix(), hello.Version, hello.CoreVersion, s.clientIP(r), id)
-	if err == nil && hello.CoreVersion == coreReleaseVersion {
+	if err == nil && hello.CoreVersion == coreReleaseVersion && !hello.CoreRolling {
 		var res sql.Result
 		res, err = s.db.Exec(`UPDATE upgrades SET state='done',msg='',updated_at=? WHERE node_id=? AND state='installing' AND target=?`, time.Now().Unix(), id, hello.Version)
 		if err == nil {

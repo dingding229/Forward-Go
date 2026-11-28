@@ -22,7 +22,17 @@ python3 "$patch"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo -C target-feature=+crt-static"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-cargo +nightly-2026-11-25 zigbuild --locked --release --target "$target" --no-default-features --features default-ring
+if [[ $arch == arm64 ]]; then
+    # Native musl GCC accepts rustc's Cortex-A53 erratum linker option;
+    # older Zig rejects it. Do not drop the hardware workaround.
+    cc=${MUSL_CC:-musl-gcc}
+    command -v "$cc" >/dev/null
+    export CC_aarch64_unknown_linux_musl="$cc"
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$cc"
+    cargo +nightly-2026-11-25 build --locked --release --target "$target" --no-default-features --features default-ring
+else
+    cargo +nightly-2026-11-25 zigbuild --locked --release --target "$target" --no-default-features --features default-ring
+fi
 install -m 0755 "$CARGO_TARGET_DIR/$target/release/fwd-core" "$out/fwd-core"
 if strings "$out/fwd-core" | grep -ic 'rea[l]m'; then
     echo 'upstream name leaked into executable' >&2

@@ -110,6 +110,7 @@ jobs:
           done
           printf '%s\n' "$keys" > ../dist/agent/signing.pub
           printf '%s\n' "$MODE" > ../dist/agent/trust-profile
+          cp ../THIRD_PARTY_NOTICES.md ../dist/agent/
           go run ./cmd/release-assets -mode "$MODE" -version "$VERSION" -dir ../dist/agent -public ../release/signing.pub
           cd ../dist/agent/amd64
           ./fwd-agent verify fwd-agent fwd-agent.sig
@@ -147,7 +148,7 @@ jobs:
         run: |
           out=$(mktemp -d)
           for arch in amd64 arm64; do
-            tar -czf "$out/forward-go-linux-$arch.tar.gz" -C dist/agent "$arch" checksums.txt signing.pub
+            tar -czf "$out/forward-go-linux-$arch.tar.gz" -C dist/agent "$arch" checksums.txt signing.pub THIRD_PARTY_NOTICES.md
             for tool in fwd-agent fwd-core; do
               cp "dist/agent/$arch/$tool" "$out/$tool-linux-$arch"
               cp "dist/agent/$arch/$tool.sig" "$out/$tool-linux-$arch.sig"

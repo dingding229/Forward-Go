@@ -46,6 +46,6 @@ FROM alpine:3.20
 RUN apk add --no-cache tzdata ca-certificates
 COPY --from=go-build /out/forward-go /usr/local/bin/forward-go
 COPY dist/agent/ /opt/agent/
-COPY CHANGELOG.md /opt/forward-go/CHANGELOG.md
+COPY CHANGELOG.md THIRD_PARTY_NOTICES.md /opt/forward-go/
 RUN test -s /opt/agent/checksums.txt && test -s /opt/agent/signing.pub && test -s /opt/agent/trust-profile
 ENTRYPOINT ["/usr/local/bin/forward-go"]

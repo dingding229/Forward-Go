@@ -64,10 +64,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly-2026-11-25 --profile minimal --target '${{ matrix.target }}'
+      - if: matrix.arch == 'arm64'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: mlugg/setup-zig@v2
+        if: matrix.arch == 'amd64'
         with:
           version: 0.14.1
       - uses: taiki-e/install-action@v2
+        if: matrix.arch == 'amd64'
         with:
           tool: cargo-zigbuild
       - uses: actions/cache@v4
