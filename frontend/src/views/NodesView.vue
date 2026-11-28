@@ -30,7 +30,7 @@ const upgradeModalMode = ref<'single' | 'batch'>('single')
 const upgradeTargetNode = ref<NodeItem | null>(null)
 const batchUpgradeIDs = ref<number[]>([])
 
-const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 780 : false)
+const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false)
 let timer: number | null = null
 
 const highRulePerRuleNodes = computed(() =>
@@ -51,7 +51,7 @@ const hasActiveUpgrade = computed(() =>
 )
 
 function handleResize() {
-  isMobile.value = window.innerWidth < 780
+  isMobile.value = window.innerWidth < 768
 }
 
 function scheduleNextPoll() {
@@ -202,7 +202,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '名称',
     key: 'name',
-    minWidth: 120,
+    minWidth: 96,
     render(row) {
       return h('div', { style: 'min-width: 0' }, [
         h(
@@ -224,7 +224,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '状态',
     key: 'online',
-    width: 68,
+    width: 58,
     render(row) {
       return h('span', { style: 'white-space: nowrap' }, [
         h('span', { class: ['status-dot', row.online ? 'online' : 'offline'] }),
@@ -235,7 +235,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: 'IP',
     key: 'ip',
-    width: 124,
+    width: 110,
     render(row) {
       const ip = row.ip || '-'
       return h(NTooltip, {}, { trigger: () => h('span', { class: 'mono nowrap-ellipsis' }, ip), default: () => ip })
@@ -244,31 +244,31 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: 'CPU / 内存',
     key: 'sys',
-    width: 155,
+    width: 112,
     render(row) {
       if (!row.sys || !row.sys.mem_total) return '-'
       const memPct = Math.round((row.sys.mem_used / row.sys.mem_total) * 100)
       return h('div', { class: 'mono', style: 'font-size: 12px; white-space: nowrap' }, [
-        h('span', { class: 'fg-bar-track' }, [
+        h('span', { class: 'fg-bar-track', style: 'width: 30px; margin-right: 4px' }, [
           h('span', { class: ['fg-bar-fill', memPct >= 75 ? 'warn' : ''], style: `width: ${Math.min(memPct, 100)}%` }),
         ]),
-        `${row.sys.cpu.toFixed(1)}% / ${memPct}%`,
+        `${row.sys.cpu.toFixed(1)}%/${memPct}%`,
       ])
     },
   },
   {
     title: '被控版本',
     key: 'agent_version',
-    width: 140,
+    width: 106,
     render(row) {
       const ver = row.agent_version || '-'
       const badge = renderUpgradeBadge(row)
-      return h('div', { style: 'display:flex;align-items:center;gap:6px;white-space:nowrap' }, [
+      return h('div', { style: 'display:flex;align-items:center;gap:4px;white-space:nowrap' }, [
         h(
           NTooltip,
           {},
           {
-            trigger: () => h('span', { class: 'mono', style: 'font-size: 12.5px' }, ver),
+            trigger: () => h('span', { class: 'mono', style: 'font-size: 12px' }, ver),
             default: () => `fwd-agent: ${row.agent_version || '-'} / fwd-core: ${row.core_version || '-'}`,
           },
         ),
@@ -279,12 +279,12 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '模式 / 进程',
     key: 'core_mode',
-    width: 140,
+    width: 108,
     render(row) {
       const merged = row.core_mode === 'merged'
       const procs = row.sys?.core_procs
       const rss = row.sys?.core_rss
-      const procText = procs != null ? `${procs}进程${rss ? ` · ${formatBytes(rss)}` : ''}` : ''
+      const procText = procs != null ? `${procs}进程${rss ? `·${formatBytes(rss)}` : ''}` : ''
       return h('div', { style: 'display:flex;flex-direction:column;gap:2px;white-space:nowrap' }, [
         h(NTag, { size: 'tiny', type: merged ? 'info' : 'default', bordered: false, style: 'width:fit-content' }, () =>
           merged ? '合并' : '独立',
@@ -296,15 +296,15 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '规则',
     key: 'rule_count',
-    width: 54,
+    width: 46,
     render: (row) => h('span', { class: 'mono' }, row.rule_count),
   },
   {
     title: '累计流量',
     key: 'traffic',
-    width: 120,
+    width: 102,
     render(row) {
-      return h('div', { class: 'mono', style: 'font-size: 12px; line-height: 1.45; white-space: nowrap' }, [
+      return h('div', { class: 'mono', style: 'font-size: 11.5px; line-height: 1.45; white-space: nowrap' }, [
         h('div', `↑ ${formatBytes(row.traffic_up)}`),
         h('div', `↓ ${formatBytes(row.traffic_down)}`),
       ])
@@ -313,14 +313,14 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '最后在线',
     key: 'last_seen',
-    width: 86,
+    width: 72,
     render(row) {
       if (!row.last_seen) return '-'
       return h(
         NTooltip,
         {},
         {
-          trigger: () => h('span', { style: 'white-space: nowrap; font-size: 12.5px' }, formatRelativeTime(row.last_seen)),
+          trigger: () => h('span', { style: 'white-space: nowrap; font-size: 12px' }, formatRelativeTime(row.last_seen)),
           default: () => formatTime(row.last_seen),
         },
       )
@@ -329,12 +329,12 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 270,
+    width: 196,
     fixed: isMobile.value ? undefined : 'right',
     render(row) {
       const isBusy = ['pending', 'downloading', 'installing'].includes(row.upgrade?.state || '')
       const canUpgrade = row.online && (row.upgrade_available || row.upgrade?.state === 'failed')
-      return h(NSpace, { size: 2, wrap: false }, () => [
+      return h(NSpace, { size: 1, wrap: false }, () => [
         canUpgrade
           ? h(
               NButton,
@@ -343,17 +343,17 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
                 type: 'primary',
                 secondary: true,
                 loading: isBusy,
-                style: 'padding: 0 6px',
+                style: 'padding: 0 5px',
                 onClick: () => openSingleUpgrade(row),
               },
               () => (row.upgrade?.state === 'failed' ? '重试' : '更新'),
             )
           : null,
-        h(NButton, { size: 'tiny', quaternary: true, type: 'primary', style: 'padding: 0 5px', onClick: () => openLogs(row) }, () => '日志'),
-        h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 5px', onClick: () => openInstall(row) }, () => '安装'),
-        h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 5px', onClick: () => openEdit(row) }, () => '编辑'),
-        h(NButton, { size: 'tiny', quaternary: true, type: 'warning', style: 'padding: 0 5px', onClick: () => confirmResetToken(row) }, () => '重置'),
-        h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 5px', onClick: () => confirmDelete(row) }, () => '删除'),
+        h(NButton, { size: 'tiny', quaternary: true, type: 'primary', style: 'padding: 0 4px', onClick: () => openLogs(row) }, () => '日志'),
+        h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openInstall(row) }, () => '安装'),
+        h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openEdit(row) }, () => '编辑'),
+        h(NButton, { size: 'tiny', quaternary: true, type: 'warning', style: 'padding: 0 4px', onClick: () => confirmResetToken(row) }, () => '重置'),
+        h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 4px', onClick: () => confirmDelete(row) }, () => '删'),
       ])
     },
   },
@@ -399,16 +399,79 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
     节点 {{ highRulePerRuleNodes.map((n) => `「${n.name}」`).join('、') }} 规则数已超过 100 且处于「独立进程」模式，建议在编辑节点中切换为「合并为单进程」模式以显著降低内存占用。
   </n-alert>
 
-  <n-card size="small" class="fg-card">
+  <n-card v-if="!isMobile" size="small" class="fg-card">
     <n-data-table
       :columns="columns"
       :data="nodes"
       :loading="loading"
       :row-key="(row: NodeItem) => row.id"
-      :scroll-x="1260"
+      :scroll-x="1010"
       size="small"
     />
   </n-card>
+
+  <n-spin v-else :show="loading">
+    <div v-if="nodes.length > 0" class="mobile-list">
+      <n-card v-for="row in nodes" :key="row.id" size="small" class="fg-card mobile-card">
+        <div class="mc-head">
+          <div class="mc-title-wrap" @click="router.push(`/nodes/${row.id}`)">
+            <span :class="['status-dot', row.online ? 'online' : 'offline']" />
+            <span class="mc-name">{{ row.name }}</span>
+          </div>
+          <div class="mc-tags">
+            <n-tag size="tiny" :type="row.core_mode === 'merged' ? 'info' : 'default'" :bordered="false">
+              {{ row.core_mode === 'merged' ? '合并' : '独立' }}
+            </n-tag>
+            <n-tag v-if="row.upgrade?.state === 'failed'" size="tiny" type="error" :bordered="false" round>
+              {{ formatUpgradeFailReason(row.upgrade.msg).includes('签名') ? '验签失败' : '更新失败' }}
+            </n-tag>
+            <n-tag v-else-if="row.online && row.upgrade_available" size="tiny" type="warning" :bordered="false" round>
+              可更新
+            </n-tag>
+            <n-tag v-else-if="row.online && row.agent_version" size="tiny" type="success" :bordered="false" round>
+              最新
+            </n-tag>
+          </div>
+        </div>
+
+        <div v-if="row.remark" class="mc-remark">{{ row.remark }}</div>
+
+        <div class="mc-grid mono">
+          <div><span class="mc-k">IP</span><span>{{ row.ip || '-' }}</span></div>
+          <div><span class="mc-k">版本</span><span>{{ row.agent_version || '-' }}</span></div>
+          <div>
+            <span class="mc-k">CPU/内存</span>
+            <span>{{ row.sys && row.sys.mem_total ? `${row.sys.cpu.toFixed(1)}% / ${Math.round((row.sys.mem_used / row.sys.mem_total) * 100)}%` : '-' }}</span>
+          </div>
+          <div>
+            <span class="mc-k">规则/进程</span>
+            <span>{{ row.rule_count }} 条{{ row.sys?.core_procs != null ? ` · ${row.sys.core_procs}进程` : '' }}</span>
+          </div>
+          <div><span class="mc-k">上行</span><span>↑ {{ formatBytes(row.traffic_up) }}</span></div>
+          <div><span class="mc-k">下行</span><span>↓ {{ formatBytes(row.traffic_down) }}</span></div>
+        </div>
+
+        <div class="mc-actions">
+          <n-button
+            v-if="row.online && (row.upgrade_available || row.upgrade?.state === 'failed')"
+            size="tiny"
+            type="primary"
+            secondary
+            :loading="['pending', 'downloading', 'installing'].includes(row.upgrade?.state || '')"
+            @click="openSingleUpgrade(row)"
+          >
+            {{ row.upgrade?.state === 'failed' ? '重试更新' : '更新' }}
+          </n-button>
+          <n-button size="tiny" secondary type="primary" @click="openLogs(row)">日志</n-button>
+          <n-button size="tiny" secondary @click="openInstall(row)">安装</n-button>
+          <n-button size="tiny" secondary @click="openEdit(row)">编辑</n-button>
+          <n-button size="tiny" secondary type="warning" @click="confirmResetToken(row)">重置</n-button>
+          <n-button size="tiny" secondary type="error" @click="confirmDelete(row)">删除</n-button>
+        </div>
+      </n-card>
+    </div>
+    <n-empty v-else description="暂无节点" size="small" style="padding: 36px 0" />
+  </n-spin>
 
   <NodeFormModal v-model:show="formModalOpen" :node="editingNode" @saved="handleNodeSaved" />
   <NodeInstallModal v-model:show="installModalOpen" :node-id="installNodeId" :node-name="installNodeName" />
@@ -421,3 +484,76 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
     @upgraded="handleUpgraded"
   />
 </template>
+
+<style scoped>
+.mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mc-title-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.mc-name {
+  font-weight: 600;
+  font-size: 14.5px;
+  color: var(--fg-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-tags {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mc-remark {
+  font-size: 12px;
+  color: var(--fg-text-3);
+  margin-top: 4px;
+}
+
+.mc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--fg-border-subtle);
+  font-size: 12px;
+}
+
+.mc-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mc-k {
+  color: var(--fg-text-3);
+  font-family: inherit;
+}
+
+.mc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--fg-border-subtle);
+}
+</style>

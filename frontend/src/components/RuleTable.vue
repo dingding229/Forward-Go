@@ -375,6 +375,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
 
 <template>
   <n-data-table
+    v-if="!isMobile"
     :columns="columns"
     :data="rules"
     :loading="loading"
@@ -382,6 +383,63 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     :scroll-x="hideNodeColumn ? 960 : 1055"
     size="small"
   />
+
+  <n-spin v-else :show="loading">
+    <div v-if="rules.length > 0" class="rule-mobile-list">
+      <div v-for="row in rules" :key="row.id" class="rm-card">
+        <div class="rm-head">
+          <div class="rm-title-wrap">
+            <span class="rm-name">{{ row.name }}</span>
+            <span
+              v-if="row.conn_log"
+              class="conn-log-icon"
+              title="已开启连接日志"
+              @click="router.push({ path: '/logs', query: { tab: 'connections', rule_id: String(row.id) } })"
+            >
+              <SvgIcon name="logs" :size="12" />
+            </span>
+          </div>
+          <div class="rm-right">
+            <n-tag size="tiny" :type="(statusMeta[row.status] || { type: 'default' }).type" :bordered="false">
+              {{ (statusMeta[row.status] || { label: row.status }).label }}
+            </n-tag>
+            <n-switch
+              size="small"
+              :value="row.enabled"
+              :loading="togglingIds.has(row.id)"
+              @update:value="handleToggle(row)"
+            />
+          </div>
+        </div>
+
+        <div class="rm-route mono">
+          <span>{{ row.listen_addr || '0.0.0.0' }}:{{ row.listen_port }}</span>
+          <span class="rm-arrow">→</span>
+          <span>{{ row.remote }}</span>
+          <n-tag v-if="row.extra_remotes?.length" size="tiny" type="info" :bordered="false">
+            +{{ row.extra_remotes.length }}
+          </n-tag>
+        </div>
+
+        <div v-if="row.status === 'error' && row.status_msg" class="rm-err">{{ row.status_msg }}</div>
+
+        <div class="rm-meta">
+          <span v-if="!hideNodeColumn">{{ nodeNameMap.get(row.node_id) || `#${row.node_id}` }}</span>
+          <n-tag size="tiny" :bordered="false">{{ row.protocol.toUpperCase() }}</n-tag>
+          <span class="mono">↑ {{ formatBytes(row.traffic_up) }}</span>
+          <span class="mono">↓ {{ formatBytes(row.traffic_down) }}</span>
+        </div>
+
+        <div class="rm-actions">
+          <n-button size="tiny" secondary type="primary" @click="openTraffic(row)">流量 / 延迟</n-button>
+          <n-button size="tiny" secondary @click="openEdit(row)">编辑</n-button>
+          <n-button size="tiny" secondary type="warning" @click="confirmResetTraffic(row)">清零</n-button>
+          <n-button size="tiny" secondary type="error" @click="confirmDelete(row)">删除</n-button>
+        </div>
+      </div>
+    </div>
+    <n-empty v-else description="暂无转发规则" size="small" style="padding: 28px 0" />
+  </n-spin>
 
   <RuleDrawer
     v-model:show="drawerOpen"
@@ -444,5 +502,88 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
 .health-ms.err {
   color: var(--fg-err);
   font-weight: 600;
+}
+
+.rule-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rm-card {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--fg-border);
+  background: var(--fg-surface-2);
+}
+
+.rm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rm-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rm-name {
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rm-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rm-route {
+  margin-top: 8px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  word-break: break-all;
+}
+
+.rm-arrow {
+  color: var(--fg-primary);
+  font-weight: 700;
+}
+
+.rm-err {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--fg-err);
+  word-break: break-word;
+}
+
+.rm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--fg-text-2);
+}
+
+.rm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--fg-border-subtle);
 }
 </style>

@@ -17,7 +17,7 @@ const loading = ref(false)
 const errorText = ref('')
 
 const form = reactive({
-  username: 'admin',
+  username: '',
   password: '',
 })
 
@@ -78,15 +78,13 @@ async function handleSubmit() {
 
       <n-form ref="formRef" :model="form" :rules="rules" label-placement="top" @submit.prevent="handleSubmit">
         <n-form-item label="用户名" path="username">
-          <n-input v-model:value="form.username" placeholder="请输入用户名" autocomplete="username" />
+          <n-input v-model:value="form.username" placeholder="请输入用户名（如 admin）" autocomplete="username" />
         </n-form-item>
-        <n-form-item path="password">
-          <template #label>
-            <div style="display: flex; justify-content: space-between; width: 100%">
-              <span>密码</span>
-              <n-button text type="primary" size="tiny" @click="router.push('/forgot')">忘记密码？</n-button>
-            </div>
-          </template>
+        <div class="pwd-label-row">
+          <span class="pwd-label-text">密码</span>
+          <n-button text type="primary" size="tiny" @click="router.push('/forgot')">忘记密码？</n-button>
+        </div>
+        <n-form-item path="password" :show-label="false">
           <n-input
             v-model:value="form.password"
             type="password"
@@ -158,6 +156,19 @@ async function handleSubmit() {
   font-size: 12.5px;
   color: var(--fg-text-2);
   margin-top: 2px;
+}
+
+.pwd-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.pwd-label-text {
+  font-size: 14px;
+  line-height: 1.4;
 }
 
 .grad-btn {

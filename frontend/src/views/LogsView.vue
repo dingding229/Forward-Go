@@ -75,14 +75,64 @@ const connItems = ref<ConnLogItem[]>([])
 const connTotal = ref(0)
 const topIps = ref<TopIpItem[]>([])
 
+const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false)
+
+function handleResize() {
+  isMobile.value = window.innerWidth < 768
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'auth.login': '登录',
+  'auth.register': '首次注册',
+  'auth.forgot': '申请重置码',
+  'auth.reset': '重置密码',
+  'auth.password': '修改密码',
+  'auth.cli_reset': '命令行重置密码',
+  'node.create': '新增节点',
+  'node.update': '编辑节点',
+  'node.delete': '删除节点',
+  'node.reset_token': '重置节点 Token',
+  'node.upgrade': '更新被控',
+  'upgrade.start': '发起被控更新',
+  'upgrade.batch': '批量更新被控',
+  'upgrade.result': '被控更新结果',
+  'upgrade.done': '被控更新完成',
+  'upgrade.failed': '被控更新失败',
+  'rule.create': '新增规则',
+  'rule.update': '编辑规则',
+  'rule.delete': '删除规则',
+  'rule.toggle': '启停规则',
+  'rule.reset_traffic': '清零流量',
+  'health.failover': '目标故障转移',
+  'backup.export': '导出备份',
+  'backup.import': '导入恢复',
+  'logs.clear': '清理日志',
+}
+
+function formatAuditAction(action: string): string {
+  return AUDIT_ACTION_LABELS[action] || action
+}
+
 const actionOptions = [
   { label: '全部操作类型', value: '' },
-  { label: '登录 / 认证', value: 'auth' },
-  { label: '节点管理', value: 'node' },
-  { label: '规则管理', value: 'rule' },
-  { label: '被控更新', value: 'upgrade' },
-  { label: '备份恢复', value: 'backup' },
-  { label: '日志清理', value: 'logs' },
+  { label: '登录', value: 'auth.login' },
+  { label: '首次注册', value: 'auth.register' },
+  { label: '修改密码', value: 'auth.password' },
+  { label: '重置密码', value: 'auth.reset' },
+  { label: '新增节点', value: 'node.create' },
+  { label: '编辑节点', value: 'node.update' },
+  { label: '删除节点', value: 'node.delete' },
+  { label: '重置节点 Token', value: 'node.reset_token' },
+  { label: '发起被控更新', value: 'upgrade.start' },
+  { label: '被控更新结果', value: 'upgrade.result' },
+  { label: '新增规则', value: 'rule.create' },
+  { label: '编辑规则', value: 'rule.update' },
+  { label: '删除规则', value: 'rule.delete' },
+  { label: '启停规则', value: 'rule.toggle' },
+  { label: '清零流量', value: 'rule.reset_traffic' },
+  { label: '导出备份', value: 'backup.export' },
+  { label: '导入恢复', value: 'backup.import' },
+  { label: '清理日志', value: 'logs.clear' },
 ]
 
 const auditRangeOptions = [
@@ -313,6 +363,7 @@ function queryID(raw: unknown): number {
 }
 
 onMounted(async () => {
+  window.addEventListener('resize', handleResize)
   const qTab = route.query.tab as LogTab | undefined
   if (qTab && ['audit', 'system', 'node', 'connections'].includes(qTab)) activeTab.value = qTab
   const node = queryID(route.query.node_id)
@@ -332,6 +383,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
   ready = false
   nodeRequest++
   if (sysTimer !== null) clearInterval(sysTimer)
@@ -357,8 +409,11 @@ const auditColumns: DataTableColumns<AuditLogItem> = [
   {
     title: '操作类型',
     key: 'action',
-    width: 112,
-    render: (row) => h(NTag, { size: 'small', type: row.success ? 'info' : 'error', bordered: false, round: true }, () => row.action),
+    width: 118,
+    render: (row) =>
+      h(NTag, { size: 'small', type: row.success ? 'info' : 'error', bordered: false, round: true }, () =>
+        formatAuditAction(row.action),
+      ),
   },
   {
     title: '对象',
@@ -441,6 +496,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
       </div>
 
       <n-data-table
+        v-if="!isMobile"
         :columns="auditColumns"
         :data="auditItems"
         :loading="auditLoading"
@@ -448,6 +504,35 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
         :scroll-x="960"
         size="small"
       />
+
+      <n-spin v-else :show="auditLoading">
+        <div v-if="auditItems.length > 0" class="audit-mobile-list">
+          <div v-for="row in auditItems" :key="row.id" class="am-card">
+            <div class="am-head">
+              <div style="display: flex; gap: 6px; align-items: center">
+                <n-tag size="tiny" :type="row.success ? 'info' : 'error'" :bordered="false" round>
+                  {{ formatAuditAction(row.action) }}
+                </n-tag>
+                <n-tag size="tiny" :type="row.success ? 'success' : 'error'" :bordered="false" round>
+                  {{ row.success ? '成功' : '失败' }}
+                </n-tag>
+              </div>
+              <span class="mono am-ts">{{ formatTime(row.ts) }}</span>
+            </div>
+            <div class="am-detail">{{ row.detail || '-' }}</div>
+            <div class="am-meta mono">
+              <span>{{ row.username || '-' }}</span>
+              <span>·</span>
+              <span>{{ row.ip || '-' }}</span>
+              <template v-if="row.target_type">
+                <span>·</span>
+                <span>{{ row.target_id ? `${row.target_type} #${row.target_id}` : row.target_type }}</span>
+              </template>
+            </div>
+          </div>
+        </div>
+        <n-empty v-else description="暂无审计日志" size="small" style="padding: 28px 0" />
+      </n-spin>
 
       <div class="pager">
         <span>共 {{ auditTotal }} 条审计记录（默认保留 90 天）</span>
@@ -842,6 +927,50 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 .ip-last {
   font-size: 11px;
   color: var(--fg-text-3);
+}
+
+.audit-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.am-card {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--fg-border);
+  background: var(--fg-surface-2);
+}
+
+.am-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.am-ts {
+  font-size: 11.5px;
+  color: var(--fg-text-3);
+}
+
+.am-detail {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.am-meta {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--fg-border-subtle);
+  font-size: 11.5px;
+  color: var(--fg-text-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 @media (max-width: 1100px) {
