@@ -27,7 +27,7 @@ function compress(dir) {
 compress('frontend/dist');
 JS
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS go-build
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN GOMAXPROCS=2 GOFLAGS=-p=2 go mod download

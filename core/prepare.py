@@ -20,6 +20,23 @@ def edit(name, old, new):
     p.write_text(text.replace(old, new, 1))
 
 
+# The workspace contains the equivalent sources for these dependencies; do
+# not request the renamed packages from the public registry.
+core_manifest = Path('fwdengine_core/Cargo.toml')
+text = core_manifest.read_text()
+lock = Path('Cargo.lock')
+blocks = lock.read_text().split('[[package]]')
+for suffix in ('io', 'syscall', 'hook', 'lb'):
+    name = f'fwdengine_{suffix}'
+    opt = ', optional = true' if suffix in ('hook', 'lb') else ''
+    text, count = re.subn(rf'^{name} = .*$', f'{name} = {{ path = "../{name}"{opt} }}', text, flags=re.M)
+    if count != 1:
+        raise SystemExit(f'unexpected workspace dependency: {name}')
+    blocks = [block for block in blocks if not (f'name = "{name}"' in block and 'source = "registry+' in block)]
+    blocks = [re.sub(rf'"{name} [^"\n]+ \(registry\+[^"\n]+\)"', f'"{name}"', block) for block in blocks]
+core_manifest.write_text(text)
+lock.write_text('[[package]]'.join(blocks))
+
 edit('Cargo.toml', '[[bin]]\nname = "fwdengine"', '[[bin]]\nname = "fwd-core"')
 edit('Cargo.toml', 'panic = "unwind"', 'panic = "abort"')
 edit('src/cmd/mod.rs', 'Command::new("fwdengine").about("A high efficiency relay tool")', 'Command::new("fwd-core").about("Forward-Go relay core")')
