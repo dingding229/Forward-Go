@@ -1,49 +1,54 @@
-name: T23c post-release smoke & verify
+name: T24b v2.4.1 verify & live online upgrade
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  verify-release:
+  verify-and-upgrade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: v2.4.0
+          ref: v2.4.1
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: 核对 Docker Hub 镜像索引（2.4.0 / 2.4 / latest 与 2.3）
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 核对 Docker Hub 镜像索引（2.4.1 / 2.4 / latest、2.4.0 不变、2.3 仍是 2.3.3）
         run: |
           set -euo pipefail
           digest_of() { docker buildx imagetools inspect "dingding229/forward-go:$1" --format '{{json .Manifest.Digest}}' | tr -d '"'; }
-          d240=$(digest_of 2.4.0)
+          d241=$(digest_of 2.4.1)
           d24=$(digest_of 2.4)
           dlat=$(digest_of latest)
+          d240=$(digest_of 2.4.0)
           d23=$(digest_of 2.3)
           d233=$(digest_of 2.3.3)
-          echo "2.4.0=$d240"
+          echo "2.4.1=$d241"
           echo "2.4=$d24"
           echo "latest=$dlat"
+          echo "2.4.0=$d240"
           echo "2.3=$d23"
           echo "2.3.3=$d233"
-          test "$d240" = "$d24"
-          test "$d240" = "$dlat"
+          test "$d241" = "$d24"
+          test "$d241" = "$dlat"
+          test "$d240" = "sha256:e4dc35fa57e431998abff3210b8b64f29ac372c949369c7bfc3662958ed0e847"
           test "$d23" = "$d233"
-          test "$d240" != "$d23"
-          raw=$(docker buildx imagetools inspect dingding229/forward-go:2.4.0 --raw)
+          test "$d241" != "$d240"
+          raw=$(docker buildx imagetools inspect dingding229/forward-go:2.4.1 --raw)
           echo "$raw" | jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | index("linux/amd64") != null and index("linux/arm64") != null'
-      - name: 使用正式公钥离线验签 GitHub Release 面板升级包与清单
+      - name: 使用正式公钥离线验签 v2.4.1 Release 清单与双架构面板升级包
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/rel"
-          gh release download v2.4.0 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/rel"
-          ls -la "$RUNNER_TEMP/rel"
+          mkdir -p "$RUNNER_TEMP/rel241"
+          gh release download v2.4.1 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/rel241"
           cd backend
           mkdir -p cmd/verify-rel
           cat > cmd/verify-rel/main.go <<'GO'
@@ -62,9 +67,9 @@ jobs:
             raw, err := os.ReadFile(filepath.Join(dir, panelupdate.ManifestName)); must(err)
             sig, err := os.ReadFile(filepath.Join(dir, panelupdate.SignatureName)); must(err)
             for _, arch := range []string{"amd64", "arm64"} {
-              a, err := panelupdate.VerifyManifest(keys, raw, sig, "2.4.0", arch); must(err)
+              a, err := panelupdate.VerifyManifest(keys, raw, sig, "2.4.1", arch); must(err)
               psig, err := os.ReadFile(filepath.Join(dir, a.Name+".sig")); must(err)
-              must(panelupdate.VerifyPackageSignature(keys, psig, "2.4.0", arch, a))
+              must(panelupdate.VerifyPackageSignature(keys, psig, "2.4.1", arch, a))
               pkg, err := os.ReadFile(filepath.Join(dir, a.Name)); must(err)
               must(panelupdate.VerifyArchive(pkg, a))
               fmt.Printf("[OK] verified %s (%s, %d bytes)\n", a.Name, arch, a.Size)
@@ -72,30 +77,25 @@ jobs:
           }
           GO
           keys=$(awk 'NF && $1 !~ /^#/ {print $1}' ../release/signing.pub | paste -sd, -)
-          go run ./cmd/verify-rel "$keys" "$RUNNER_TEMP/rel"
+          go run ./cmd/verify-rel "$keys" "$RUNNER_TEMP/rel241"
           rm -rf cmd/verify-rel
-      - name: 拉取正式 2.4.0 镜像全新启动并实测 GitHub 检查更新
+      - name: 实测正式 2.4.0 镜像在线升级到正式 2.4.1（含重启持久化与截图）
         run: |
           set -euo pipefail
-          data="$RUNNER_TEMP/smoke-data"
-          mkdir -p "$data"
-          docker pull dingding229/forward-go:2.4.0
-          docker run --detach --name fg-smoke-240 --network host --memory 1g --cpus 2 \
-            -e LISTEN=127.0.0.1:18628 -e PANEL_URL=http://127.0.0.1:18628 -e CHECK_UPDATE=false \
-            -v "$data:/var/lib/forward-go" dingding229/forward-go:2.4.0
-          trap 'docker rm -f fg-smoke-240 >/dev/null 2>&1 || true; sudo rm -rf "$data" 2>/dev/null || true' EXIT
-          for _ in {1..40}; do curl -fsS http://127.0.0.1:18628/api/auth/status >/dev/null 2>&1 && break; sleep 0.25; done
-          setup=$(docker logs --tail 30 fg-smoke-240 2>&1 | sed -nE 's/.*首次注册密钥:[[:space:]]*([a-f0-9]{32}).*/\1/p' | head -1)
-          test -n "$setup"
-          echo "::add-mask::$setup"
-          token=$(curl -fsS -X POST http://127.0.0.1:18628/api/auth/register -H 'Content-Type: application/json' \
-            -d "{\"setup_key\":\"$setup\",\"username\":\"smoke\",\"password\":\"$(openssl rand -hex 20)\"}" | jq -r '.token')
-          test -n "$token" && test "$token" != "null"
-          echo "::add-mask::$token"
-          info=$(curl -fsS http://127.0.0.1:18628/api/system/info -H "Authorization: Bearer $token")
-          echo "info=$info"
-          echo "$info" | jq -e '.version == "2.4.0"'
-          chk=$(curl -fsS -X POST http://127.0.0.1:18628/api/system/update/check -H "Authorization: Bearer $token")
-          echo "check=$chk"
-          echo "$chk" | jq -e '.current == "2.4.0" and .latest == "2.4.0" and .available == false'
-          echo "[OK] 2.4.0 official image smoke & real GitHub update check passed"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk >/dev/null
+          mkdir -p "$RUNNER_TEMP/t24b-screens" "$RUNNER_TEMP/t24b-browser"
+          git fetch origin agy/t23c-acceptance --depth=1
+          git show origin/agy/t23c-acceptance:.github/acceptance/live_upgrade_241.mjs > "$RUNNER_TEMP/t24b-browser/live_upgrade_241.mjs"
+          cd "$RUNNER_TEMP/t24b-browser"
+          npm install --no-audit --no-fund --save-exact playwright@1.56.1 >/dev/null
+          npx --no-install playwright install chromium >/dev/null
+          node live_upgrade_241.mjs
+      - name: 上传实测在线升级截图与结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T24b-真实在线升级240到241
+          path: ${{ runner.temp }}/t24b-screens/
+          retention-days: 7
+          if-no-files-found: warn
