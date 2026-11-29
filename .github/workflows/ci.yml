@@ -1,12 +1,12 @@
-name: T23c runner acceptance
+name: T23c full runner acceptance
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  upgrade-browser:
+  full-acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,42 +19,29 @@ jobs:
         with:
           node-version: 22
       - uses: docker/setup-buildx-action@v3
-      - name: 仅在 runner 构建两套验收镜像与测试签名包
-        id: build
+      - name: 仅在 runner 构建验收镜像、测试签名包与篡改样本
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/acceptance/build.sh
-      - name: 浏览器验收在线升级与自动刷新
-        id: browser
+        run: bash .github/acceptance/build-full.sh
+      - name: 七项防篡改、启动失败回退、高版本镜像接管、IP 库更新与损坏拒绝
+        run: python3 .github/acceptance/tamper_and_rollback.py
+      - name: 节点双栈与 v2.3.3 旧被控兼容 + 1280/1440/1920/375 布局验收截图
         run: |
-          cp .github/acceptance/browser.mjs "$RUNNER_TEMP/t23-browser/"
+          cp .github/acceptance/ui_and_agents.mjs "$RUNNER_TEMP/t23-browser/"
           cd "$RUNNER_TEMP/t23-browser"
-          node browser.mjs fast
-      - name: 浏览器验收经过重启状态的升级
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          docker rm -f forward-go-t23b-base >/dev/null
-          mv "$RUNNER_TEMP/t23-data" "$RUNNER_TEMP/t23-data-fast"
-          mkdir "$RUNNER_TEMP/t23-data"
-          docker run --detach --name forward-go-t23b-base --network host --memory 1g --cpus 2 -e LISTEN=127.0.0.1:18618 -e PANEL_URL=http://127.0.0.1:18618 -e CHECK_UPDATE=false -v "$RUNNER_TEMP/t23-data:/var/lib/forward-go" forward-go-t23b:base >/dev/null
-          cd "$RUNNER_TEMP/t23-browser"
-          node browser.mjs normal
+          node ui_and_agents.mjs
       - name: 上传无凭据的验收截图与结果
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: T23c-在线升级浏览器验收
+          name: T23c-全面验收结果与截图
           path: ${{ runner.temp }}/t23-screens/
           retention-days: 7
           if-no-files-found: warn
-      - name: 清理容器、镜像和临时验收服务
+      - name: 清理容器、镜像与临时目录
         if: always()
         run: |
-          docker rm -f forward-go-t23b-base forward-go-t23b-extract >/dev/null 2>&1 || true
-          docker image rm forward-go-t23b:base forward-go-t23b:target >/dev/null 2>&1 || true
+          docker rm -f forward-go-t23c-test forward-go-t23c-ui forward-go-t23c-extract >/dev/null 2>&1 || true
+          docker image rm forward-go-t23c:base forward-go-t23c:target forward-go-t23c:higher >/dev/null 2>&1 || true
           if test -s "$RUNNER_TEMP/t23-fixture.pid"; then kill "$(cat "$RUNNER_TEMP/t23-fixture.pid")" 2>/dev/null || true; fi
-          python3 - <<'PY'
-          import os, pathlib, shutil
-          for name in ('t23-src', 't23-bundles', 't23-data', 't23-data-fast', 't23-browser', 't23-binaries'):
-              shutil.rmtree(pathlib.Path(os.environ['RUNNER_TEMP']) / name, ignore_errors=True)
-          PY
+          sudo rm -rf "$RUNNER_TEMP"/t23-* "$RUNNER_TEMP"/agent-* 2>/dev/null || true
