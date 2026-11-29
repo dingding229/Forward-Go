@@ -2,6 +2,7 @@ package panel
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -50,49 +51,103 @@ func eachRow(tx *sql.Tx, q string, f func(*sql.Rows) error) error {
 	}
 	return rows.Err()
 }
-func (s *server) snapshot(traffic bool) (backup, error) {
-	b := backup{Format: "forward-go-backup", Version: 1, Created: time.Now().Unix(), Panel: s.version, Nodes: []node{}, Rules: []rule{}, Settings: map[string]any{}}
-	tx, err := s.db.Begin()
+
+// writeSnapshot is shared by both exports. Encode one row at a time so the
+// scheduled job does not retain all hourly traffic records in memory.
+func (s *server) writeSnapshot(ctx context.Context, dst io.Writer, traffic bool) error {
+	w := &backupWriter{ctx: ctx, out: dst, left: backupLimit}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return b, err
+		return err
 	}
 	defer tx.Rollback()
-	if err = eachRow(tx, nodeSelect+` GROUP BY n.id ORDER BY n.id`, func(rows *sql.Rows) error {
+	version, err := json.Marshal(s.version)
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(w, `{"format":"forward-go-backup","version":1,"created_at":%d,"panel_version":%s,"settings":{}`, time.Now().Unix(), version); err != nil {
+		return err
+	}
+	if err = backupArray(tx, w, "nodes", nodeSelect+` GROUP BY n.id ORDER BY n.id`, func(rows *sql.Rows) (node, error) {
 		n, err := scanNode(rows)
 		n.Upgrade = upgradeInfo{State: "idle"}
 		if !traffic {
 			n.TrafficUp, n.TrafficDown = 0, 0
 		}
-		b.Nodes = append(b.Nodes, n)
-		return err
+		return n, err
 	}); err != nil {
-		return b, err
+		return err
 	}
-	if err = eachRow(tx, ruleSelect+` ORDER BY id`, func(rows *sql.Rows) error {
+	if err = backupArray(tx, w, "rules", ruleSelect+` ORDER BY id`, func(rows *sql.Rows) (rule, error) {
 		r, err := scanRule(rows)
 		r.TargetsHealth = nil // runtime measurements are not portable
 		if !traffic {
 			r.TrafficUp, r.TrafficDown = 0, 0
 		}
-		b.Rules = append(b.Rules, r)
-		return err
+		return r, err
 	}); err != nil {
-		return b, err
+		return err
 	}
 	if traffic {
-		data := []hourly{}
-		if err = eachRow(tx, `SELECT rule_id,hour_ts,up,down FROM traffic_hourly ORDER BY rule_id,hour_ts`, func(rows *sql.Rows) error {
+		if err = backupArray(tx, w, "traffic_hourly", `SELECT rule_id,hour_ts,up,down FROM traffic_hourly ORDER BY rule_id,hour_ts`, func(rows *sql.Rows) (hourly, error) {
 			var h hourly
 			err := rows.Scan(&h.RuleID, &h.Hour, &h.Up, &h.Down)
-			data = append(data, h)
-			return err
+			return h, err
 		}); err != nil {
-			return b, err
+			return err
 		}
-		b.Hourly = &data
 	}
-	return b, tx.Commit()
+	if _, err = io.WriteString(w, "}\n"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
+
+func backupArray[T any](tx *sql.Tx, w io.Writer, name, query string, scan func(*sql.Rows) (T, error)) error {
+	if _, err := fmt.Fprintf(w, `,"%s":[`, name); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(w)
+	first := true
+	if err := eachRow(tx, query, func(rows *sql.Rows) error {
+		v, err := scan(rows)
+		if err != nil {
+			return err
+		}
+		if !first {
+			if _, err = io.WriteString(w, ","); err != nil {
+				return err
+			}
+		}
+		first = false
+		return encoder.Encode(v)
+	}); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "]")
+	return err
+}
+
+var backupTooLarge = &apiError{413, "备份不能超过 50 MiB，请关闭包含流量数据后重试"}
+
+type backupWriter struct {
+	ctx  context.Context
+	out  io.Writer
+	left int
+}
+
+func (w *backupWriter) Write(b []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(b) > w.left {
+		return 0, backupTooLarge
+	}
+	n, err := w.out.Write(b)
+	w.left -= n
+	return n, err
+}
+
 func (s *server) exportBackup(w http.ResponseWriter, r *http.Request) error {
 	var p struct {
 		Password string
@@ -104,12 +159,14 @@ func (s *server) exportBackup(w http.ResponseWriter, r *http.Request) error {
 	if err := s.backupPassword(r, p.Password); err != nil {
 		return err
 	}
-	b, err := s.snapshot(p.Traffic)
-	if err != nil {
+	var raw bytes.Buffer
+	if err := s.writeSnapshot(r.Context(), &raw, p.Traffic); err != nil {
 		return err
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="forward-go-backup-%s.json"`, time.Now().In(s.zone).Format("20060102-150405")))
-	output(w, 200, b)
+	backupResponse(w, "forward-go-backup-"+time.Now().In(s.zone).Format(backupClock)+".json", int64(raw.Len()))
+	if _, err := raw.WriteTo(w); err != nil {
+		return backupStreamFailed
+	}
 	return nil
 }
 func (s *server) importBackup(w http.ResponseWriter, r *http.Request) error {

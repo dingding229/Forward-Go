@@ -1,6 +1,8 @@
 import { ApiError, type RequestOptions } from './client'
 import type {
   AuditLogItem,
+  AutoBackupConfig,
+  AutoBackupStatus,
   ChangelogEntry,
   ConnLogItem,
   CoreMode,
@@ -19,6 +21,11 @@ const now = () => Math.floor(Date.now() / 1000)
 let nextNodeId = 5
 let nextRuleId = 5
 let isInitialized = true
+
+const mockAutoBackup: AutoBackupStatus = {
+  config: { enabled: true, frequency: 'daily', interval_hours: 24, daily_time: '03:00', retention: 7, include_traffic: true },
+  timezone: 'Asia/Shanghai', running: false, last_run: 0, last_success: 0, last_result: 'never', last_error: '', files: [],
+}
 
 const mockNodes: NodeItem[] = [
   {
@@ -328,6 +335,34 @@ export async function mockRequest<T>(path: string, options: RequestOptions = {})
   }
   if (pathname === '/system/changelog') {
     return mockChangelog as T
+  }
+  if (pathname === '/backup/auto' && method === 'GET') return structuredClone(mockAutoBackup) as T
+  if (pathname === '/backup/auto' && method === 'PUT') {
+    mockAutoBackup.config = options.body as AutoBackupConfig
+    return mockAutoBackup.config as T
+  }
+  if (pathname === '/backup/auto/run' && method === 'POST') {
+    if (mockAutoBackup.running) throw new ApiError('已有备份正在执行', 409)
+    mockAutoBackup.running = true
+    setTimeout(() => {
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+      const name = `forward-go-backup-${stamp}.json.gz`
+      mockAutoBackup.files = [{ name, created_at: now(), size: 1357 }, ...mockAutoBackup.files.filter((file) => file.name !== name)].slice(0, mockAutoBackup.config.retention)
+      Object.assign(mockAutoBackup, { running: false, last_run: now(), last_success: now(), last_result: 'success' })
+    }, 600)
+    return { running: true } as T
+  }
+  if (pathname === '/backup/auto/download' && method === 'POST') {
+    const { name, password } = options.body as { name: string; password: string }
+    if (!password) throw new ApiError('管理员密码错误', 401)
+    if (!mockAutoBackup.files.some((file) => file.name === name)) throw new ApiError('备份文件不存在', 404)
+    const payload = JSON.stringify({ format: 'forward-go-backup', version: 1, created_at: now(), nodes: mockNodes, rules: mockRules, settings: {} })
+    return { blob: new Blob([payload], { type: 'application/json' }), filename: name.replace(/\.gz$/, '') } as T
+  }
+  if (pathname.startsWith('/backup/auto/') && method === 'DELETE') {
+    const name = decodeURIComponent(pathname.slice('/backup/auto/'.length))
+    mockAutoBackup.files = mockAutoBackup.files.filter((file) => file.name !== name)
+    return { ok: true } as T
   }
   if (pathname === '/backup/export' && method === 'POST') {
     const payload = JSON.stringify({ format: 'forward-go-backup', version: 1, created_at: now(), nodes: mockNodes, rules: mockRules }, null, 2)

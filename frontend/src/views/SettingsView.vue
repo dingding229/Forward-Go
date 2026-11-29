@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/format'
 import type { SystemInfo } from '@/types/api'
 import SvgIcon from '@/components/SvgIcon.vue'
+import AutoBackupCard from '@/components/AutoBackupCard.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -338,6 +339,9 @@ function confirmImport() {
           校验并覆盖导入
         </n-button>
       </n-card>
+    </n-gi>
+    <n-gi span="1 m:2">
+      <AutoBackupCard />
     </n-gi>
   </n-grid>
 </template>

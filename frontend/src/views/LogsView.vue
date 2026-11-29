@@ -106,6 +106,11 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'health.failover': '目标故障转移',
   'backup.export': '导出备份',
   'backup.import': '导入恢复',
+  'backup.auto.update': '修改自动备份配置',
+  'backup.auto.run': '手动运行自动备份',
+  'backup.auto.scheduled': '定时执行自动备份',
+  'backup.auto.download': '下载自动备份',
+  'backup.auto.delete': '删除自动备份',
   'logs.clear': '清理日志',
 }
 
@@ -132,6 +137,11 @@ const actionOptions = [
   { label: '清零流量', value: 'rule.reset_traffic' },
   { label: '导出备份', value: 'backup.export' },
   { label: '导入恢复', value: 'backup.import' },
+  { label: '修改自动备份配置', value: 'backup.auto.update' },
+  { label: '手动运行自动备份', value: 'backup.auto.run' },
+  { label: '定时执行自动备份', value: 'backup.auto.scheduled' },
+  { label: '下载自动备份', value: 'backup.auto.download' },
+  { label: '删除自动备份', value: 'backup.auto.delete' },
   { label: '清理日志', value: 'logs.clear' },
 ]
 

@@ -3,6 +3,8 @@ import type {
   AuditLogsResponse,
   AuthStatusResponse,
   BackupImportResponse,
+  AutoBackupConfig,
+  AutoBackupStatus,
   BatchUpgradeResponse,
   ChangePasswordRequest,
   ChangelogEntry,
@@ -190,6 +192,23 @@ export const systemApi = {
 }
 
 export const backupApi = {
+  autoStatus(signal?: AbortSignal) {
+    return request<AutoBackupStatus>('/backup/auto', { signal })
+  },
+  saveAuto(config: AutoBackupConfig) {
+    return request<AutoBackupConfig>('/backup/auto', { method: 'PUT', body: config })
+  },
+  runAuto() {
+    return request<{ running: boolean }>('/backup/auto/run', { method: 'POST' })
+  },
+  downloadAuto(name: string, password: string) {
+    return request<{ blob: Blob; filename: string }>('/backup/auto/download', {
+      method: 'POST', body: { name, password }, responseType: 'blob', recheckAuthOn401: true,
+    })
+  },
+  deleteAuto(name: string) {
+    return request<{ ok: boolean }>(`/backup/auto/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  },
   exportBackup(password: string, includeTraffic: boolean) {
     return request<{ blob: Blob; filename: string }>('/backup/export', {
       method: 'POST',

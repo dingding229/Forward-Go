@@ -42,6 +42,9 @@ var auditRoutes = map[string]auditSpec{
 	"POST /api/rules/{id}/reset-traffic": {"rule.reset_traffic", "rule", "清零规则流量"},
 	"POST /api/backup/export":            {"backup.export", "backup", "导出备份"},
 	"POST /api/backup/import":            {"backup.import", "backup", "导入备份"},
+	"PUT /api/backup/auto":               {"backup.auto.update", "backup", "修改自动备份配置"},
+	"POST /api/backup/auto/download":     {"backup.auto.download", "backup", "下载自动备份"},
+	"DELETE /api/backup/auto/{name}":     {"backup.auto.delete", "backup", "删除自动备份"},
 	"POST /api/nodes/{id}/upgrade":       {"upgrade.start", "node", "发起被控更新"},
 	"POST /api/nodes/upgrade":            {"upgrade.batch", "node", "批量发起被控更新"},
 	"DELETE /api/logs/audit":             {"logs.clear_audit", "audit", "清理审计日志"},
@@ -67,6 +70,9 @@ func createdTarget(r *http.Request, id int64) {
 	}
 }
 func writeAudit(db *sql.DB, a auditSpec, ip, name string, id int64, ok bool) {
+	writeAuditContext(context.Background(), db, a, ip, name, id, ok)
+}
+func writeAuditContext(ctx context.Context, db *sql.DB, a auditSpec, ip, name string, id int64, ok bool) {
 	target := ""
 	if id > 0 {
 		target = strconv.FormatInt(id, 10)
@@ -77,7 +83,7 @@ func writeAudit(db *sql.DB, a auditSpec, ip, name string, id int64, ok bool) {
 	if !ok {
 		detail = a.detail + "失败"
 	}
-	if _, err := db.Exec(`INSERT INTO audit_logs(ts,ip,username,action,target_type,target_id,detail,success) VALUES(?,?,?,?,?,?,?,?)`, time.Now().Unix(), ip, name, a.action, a.kind, target, detail, ok); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_logs(ts,ip,username,action,target_type,target_id,detail,success) VALUES(?,?,?,?,?,?,?,?)`, time.Now().Unix(), ip, name, a.action, a.kind, target, detail, ok); err != nil {
 		slog.Warn("写入审计日志失败")
 	}
 }

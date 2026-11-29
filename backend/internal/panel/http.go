@@ -47,6 +47,7 @@ type server struct {
 	logWindows                              map[string]logWindow
 	changelog                               []changelogEntry
 	releaseInfo                             releaseCache
+	autoBackup                              *autoBackupRunner
 }
 
 type apiError struct {
@@ -200,7 +201,7 @@ func (s *server) handler() http.Handler {
 			} else {
 				err = h(w, r)
 			}
-			if err != nil {
+			if err != nil && !errors.Is(err, backupStreamFailed) {
 				respondError(w, err)
 			}
 		})
@@ -211,6 +212,10 @@ func (s *server) handler() http.Handler {
 	register("/api/auth/reset", map[string]endpoint{"POST": s.reset})
 	register("/api/backup/export", map[string]endpoint{"POST": s.exportBackup})
 	register("/api/backup/import", map[string]endpoint{"POST": s.importBackup})
+	register("/api/backup/auto", map[string]endpoint{"GET": s.getAutoBackup, "PUT": s.putAutoBackup})
+	register("/api/backup/auto/run", map[string]endpoint{"POST": s.runAutoBackup})
+	register("/api/backup/auto/download", map[string]endpoint{"POST": s.downloadAutoBackup})
+	register("/api/backup/auto/{name}", map[string]endpoint{"DELETE": s.deleteAutoBackup})
 	register("/api/nodes/upgrade", map[string]endpoint{"POST": s.upgradeNodes})
 	register("/api/nodes/{id}/upgrade", map[string]endpoint{"POST": s.upgradeNode})
 	register("/api/auth/login", map[string]endpoint{"POST": s.login})
@@ -289,7 +294,8 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if err != nil {
 		return fmt.Errorf("TZ 无效: %w", err)
 	}
-	db, err := openDB(env("DATA_DIR", defaultDataDir))
+	data := env("DATA_DIR", defaultDataDir)
+	db, err := openDB(data)
 	if err != nil {
 		return err
 	}
@@ -326,6 +332,9 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	}
 	h := &http.Server{Addr: env("LISTEN", ":18888"), Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	s.autoBackup = newAutoBackup(ctx, data, time.Now())
+	backupStopped := make(chan struct{})
+	go func() { defer close(backupStopped); s.scheduleAutoBackups() }()
 	shutdown := make(chan struct{})
 	maintenance := make(chan struct{})
 	go func() { defer close(maintenance); s.maintain(ctx) }()
@@ -343,6 +352,9 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	}()
 	slog.Info("[Forward-Go] 面板启动", "listen", h.Addr, "version", version)
 	err = h.ListenAndServe()
+	cancelRun()
+	<-backupStopped
+	s.autoBackup.wait()
 	if errors.Is(err, http.ErrServerClosed) {
 		<-shutdown
 		<-maintenance

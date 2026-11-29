@@ -204,6 +204,18 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - `POST /api/backup/import`（multipart，字段 `file`，外加 `password`）→ 校验格式与版本、所有字段按创建接口同样规则校验，**整体事务替换**节点、规则（和流量，若备份含有）。导入后在线 agent 用旧 token 的会被断开，重新按新数据连接；成功返回 `{"nodes":n,"rules":m}`。文件上限 50MB。
 - 设置页提供“导出备份”“导入恢复”（导入前二次确认，提示会覆盖现有数据）。
 
+### 3.1 自动备份
+
+所有接口均需管理员 JWT。配置与运行结果存于面板数据库，无需新增环境变量。默认启用，每天面板时区 `03:00` 运行，保留 7 份，包含流量。按小时间隔的模式以最近一次运行起始时间为基准。启动时，如果没有成功备份或最近成功已过去一个周期，约 1 分钟后补跑；每天模式按本地日历计算周期。关闭自动调度不影响「立即备份」。
+
+- `GET /api/backup/auto` → `{"config":{...},"timezone":"Asia/Shanghai","running":false,"last_run":0,"last_success":0,"last_result":"never","last_error":"","files":[{"name":"forward-go-backup-20261129-030000.json.gz","size":1234,"created_at":1795882800}]}`。时间为 Unix 秒，`0` 表示从未执行；`last_result` 为 `never` / `success` / `error`，`size` 为压缩后字节数，文件按时间倒序。无法读取备份目录时额外返回 `storage_error`。
+- `PUT /api/backup/auto` → 更新后的配置。请求体必须提供全部字段：`{"enabled":true,"frequency":"daily","interval_hours":24,"daily_time":"03:00","retention":7,"include_traffic":true}`。`frequency` 为 `daily` / `interval`，间隔仅允许 `6` / `12` / `24`，`daily_time` 为面板时区的 `HH:MM`，`retention` 为 1–30 的整数。非当前模式的时间字段会保留，切换模式后才生效。
+- `POST /api/backup/auto/run` → HTTP 202 `{"running":true}`，后台完成后通过 GET 查询结果；已有任务执行时返回 409。手动和定时任务共用同一个执行槽。
+- `POST /api/backup/auto/download`，请求体 `{"name":"forward-go-backup-20261129-030000.json.gz","password":"..."}`。必须再次校验管理员密码，和登录等接口共用失败限速。成功返回解压后的 JSON 附件（`Content-Disposition` 后缀 `.json`、`Cache-Control: no-store`），可直接导入；无效文件名返回 400，文件不存在返回 404。
+- `DELETE /api/backup/auto/:name` → `{"ok":true}`。只接受 `forward-go-backup-YYYYMMDD-HHMMSS.json.gz` 形式的普通文件，不接受路径和链接。
+
+文件在数据目录的 `backups/`，gzip 压缩，权限 0700/0600，成功后仅轮转符合命名规则的普通文件。手动和自动备份遵守现有 JSON 格式及导入上限（解压后 50 MiB）；若流量过多导致备份超限，可在设置中关闭包含流量。格式中的 `settings` 仍是保留的空对象；自动调度策略、管理员账号、审计日志与连接日志不随 JSON 备份迁移。
+
 ## 4. 一键更新被控
 - 面板镜像内置的被控版本：`GET /api/system/info` 增加 `agent_version`。
 - 节点对象增加 `agent_version`（原 `version` 字段改名）、`upgrade`：`{"state":"idle|pending|downloading|installing|done|failed","msg":"","target":"版本","updated_at":0}`、`upgrade_available`（在线且面板内置 `agent_version` 按 SemVer 严格高于节点版本）。版本号是唯一的更新依据；即使只改 `fwd-core`，也必须发布更高的 `agent_version`。相同版本（包括仅改构建元数据）不会下发，也会被被控拒绝。内核哈希只用于校验文件及决定是否需要重启转发进程。
@@ -230,7 +242,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 
 ### 6.1 操作审计日志
 - 表 `audit_logs(id, ts, ip, username, action, target_type, target_id, detail, success)`，保留 90 天，定时清理。
-- 记录：登录成功/失败、注册、忘记密码请求、重置密码、改密码、CLI 重置、节点增删改/重置 token、规则增删改/启停/清零、备份导出/导入、被控更新（发起与结果）、日志清理。`detail` 为简短中文描述，**绝不包含密码、token、密钥、重置码**。
+- 记录：登录成功/失败、注册、忘记密码请求、重置密码、改密码、CLI 重置、节点增删改/重置 token、规则增删改/启停/清零、备份导出/导入、自动备份配置/运行（手动与定时）/下载/删除、被控更新（发起与结果）、日志清理。`detail` 为简短中文描述，**绝不包含密码、token、密钥、重置码**。
 - `GET /api/logs/audit?page=1&size=50&action=&ip=&from=&to=` → `{"total":n,"items":[...]}`，按时间倒序。
 
 ### 6.2 面板系统日志

@@ -194,6 +194,33 @@ export interface ChangelogEntry {
   sections: Record<string, string[]>
 }
 
+export interface AutoBackupConfig {
+  enabled: boolean
+  frequency: 'daily' | 'interval'
+  interval_hours: number
+  daily_time: string
+  retention: number
+  include_traffic: boolean
+}
+
+export interface AutoBackupFile {
+  name: string
+  size: number
+  created_at: number
+}
+
+export interface AutoBackupStatus {
+  config: AutoBackupConfig
+  timezone: string
+  running: boolean
+  last_run: number
+  last_success: number
+  last_result: 'never' | 'success' | 'error'
+  last_error: string
+  storage_error?: string
+  files: AutoBackupFile[]
+}
+
 export interface BackupImportResponse {
   nodes: number
   rules: number
