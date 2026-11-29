@@ -1,2 +1,3 @@
 # Add one or two base64 Ed25519 public keys (one per line) before tagging a formal release.
 # Formal releases fail without a matching protected RELEASE_SIGNING_KEY.
+G3fUaFZF9Gbi8O5bZAGqfQLkNfeBK+bDk8efMEBI/Do=
