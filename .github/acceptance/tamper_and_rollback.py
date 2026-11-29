@@ -221,9 +221,7 @@ results['ipdata']['real_update'] = {
 print(f'[PASS] ipdata real update: {results["ipdata"]["real_update"]}', flush=True)
 
 # Corrupt IP data rejection test via go test in ipgeo (tests corrupt download + hash mismatch + fallback)
-go_res = run(['go', 'test', '-v', './internal/ipgeo', '-run', 'TestIPData'], check=False)
-# Run inside backend dir
-go_res = subprocess.run(['go', 'test', '-v', './internal/ipgeo', '-run', 'TestIPData'], cwd=str(TMP / 't23-src' / 'backend'), text=True, capture_output=True, check=True)
+subprocess.run(['go', 'test', '-v', './internal/ipgeo', '-run', 'TestIPData'], cwd=str(TMP / 't23-src' / 'backend'), text=True, capture_output=True, check=True)
 results['ipdata']['corrupt_rejection'] = {'passed': True, 'detail': 'TestIPDataInstallValidationCacheAndRestart & TestIPDataImageWinsWhenDownloadIsOlder passed'}
 print('[PASS] ipdata corrupt file rejection (go test)', flush=True)
 

@@ -106,7 +106,10 @@ mv "$RUNNER_TEMP/main.go.bak" cmd/forward-go/main.go
 RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version 2.4.1 -dir ../dist/agent -public ../release/signing.pub -panel-binaries "$RUNNER_TEMP/t23-crash-bins" -panel-out "$out/v2.4.1-crash"
 
 # Generate tamper variants using temporary test seed, then unset seed
-RELEASE_SIGNING_KEY="$seed" go run "$tamper_gen" "$out/v2.4.1-valid" "$out"
+mkdir -p cmd/gen-tamper
+cp "$tamper_gen" cmd/gen-tamper/main.go
+RELEASE_SIGNING_KEY="$seed" go run ./cmd/gen-tamper "$out/v2.4.1-valid" "$out"
+rm -rf cmd/gen-tamper
 unset seed
 
 # Prepare active v2.4.1 symlink pointing to valid bundle initially
