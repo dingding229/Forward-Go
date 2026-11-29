@@ -297,11 +297,13 @@ async function loadConnections() {
         ip: connFilter.ip.trim() || undefined,
         rule_id: connFilter.ruleId || undefined,
         range: connFilter.range,
+        limit: 20,
       }),
     ])
     connItems.value = detail.items || []
     connTotal.value = detail.total || 0
     topIps.value = tops || []
+    mobileTopExpanded.value = false
   } catch (err) {
     message.error(err instanceof Error ? err.message : '加载连接日志失败')
   } finally {
@@ -477,6 +479,11 @@ const connColumns: DataTableColumns<ConnLogItem> = [
     render: (row) => h(IpDetails, { ip: row.src_ip, port: row.src_port, geo: row.ip_geo }),
   },
 ]
+
+const mobileTopExpanded = ref(false)
+const visibleTopIps = computed(() =>
+  isMobile.value && !mobileTopExpanded.value ? topIps.value.slice(0, 10) : topIps.value,
+)
 
 function formatAttrs(attrs?: Record<string, unknown>): string {
   if (!attrs) return ''
@@ -697,26 +704,33 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
       </div>
 
       <div class="conn-grid">
-        <div class="top-ip-card">
-          <div class="top-ip-head">
-            <strong>来源 IP 聚合 Top</strong>
-            <n-tag size="tiny" :bordered="false">{{ connFilter.range === '24h' ? '近 24 小时' : '近 7 天' }}</n-tag>
-          </div>
-          <div v-if="topIps.length > 0">
-            <div v-for="item in topIps" :key="item.ip" class="ip-item">
-              <div class="ip-top">
-                <div class="ip-info">
-                  <IpDetails :ip="item.ip" :geo="item.ip_geo" />
-                </div>
-                <span class="mono ip-count">{{ item.count.toLocaleString('en-US') }} 次</span>
-              </div>
-              <div class="ip-bar">
-                <i :style="{ width: `${Math.max(6, Math.round((item.count / maxIpCount) * 100))}%` }" />
-              </div>
-              <div class="ip-last">最后连接：{{ formatTime(item.last_seen) }}</div>
+        <div :class="['top-ip-wrap', { 'has-items': topIps.length > 0 }]">
+          <div class="top-ip-card">
+            <div class="top-ip-head">
+              <strong>来源 IP 聚合 Top</strong>
+              <n-tag size="tiny" :bordered="false">{{ connFilter.range === '24h' ? '近 24 小时' : '近 7 天' }}</n-tag>
             </div>
+            <div v-if="topIps.length > 0" class="top-ip-list">
+              <div v-for="item in visibleTopIps" :key="item.ip" class="ip-item">
+                <div class="ip-top">
+                  <div class="ip-info">
+                    <IpDetails :ip="item.ip" :geo="item.ip_geo" />
+                  </div>
+                  <span class="mono ip-count">{{ item.count.toLocaleString('en-US') }} 次</span>
+                </div>
+                <div class="ip-bar">
+                  <i :style="{ width: `${Math.max(6, Math.round((item.count / maxIpCount) * 100))}%` }" />
+                </div>
+                <div class="ip-last">最后连接：{{ formatTime(item.last_seen) }}</div>
+              </div>
+              <div v-if="isMobile && topIps.length > 10" class="top-ip-more">
+                <n-button text type="primary" size="tiny" @click="mobileTopExpanded = !mobileTopExpanded">
+                  {{ mobileTopExpanded ? '收起' : `展开全部（共 ${topIps.length} 条）` }}
+                </n-button>
+              </div>
+            </div>
+            <n-empty v-else description="暂无连接记录" size="small" style="padding: 24px 0" />
           </div>
-          <n-empty v-else description="暂无连接记录" size="small" style="padding: 24px 0" />
         </div>
 
         <div style="min-width: 0">
@@ -914,10 +928,26 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.top-ip-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.top-ip-wrap.has-items {
+  min-height: 460px;
 }
 
 .top-ip-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--fg-border);
   border-radius: 10px;
   padding: 14px;
@@ -931,6 +961,19 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
   align-items: center;
   margin-bottom: 10px;
   font-size: 13.5px;
+  flex-shrink: 0;
+}
+
+.top-ip-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.top-ip-more {
+  padding-top: 8px;
+  text-align: center;
 }
 
 .ip-item {
@@ -1033,6 +1076,20 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 @media (max-width: 1100px) {
   .conn-grid {
     grid-template-columns: 1fr;
+  }
+
+  .top-ip-wrap.has-items {
+    min-height: 0;
+  }
+
+  .top-ip-card {
+    position: static;
+    max-height: none;
+  }
+
+  .top-ip-list {
+    overflow-y: visible;
+    padding-right: 0;
   }
 }
 

@@ -308,12 +308,13 @@ export const logsApi = {
     if (params.size) qs.set('size', String(params.size))
     return request<ConnLogsResponse>(`/logs/connections?${qs.toString()}`)
   },
-  topIps(params: { node_id?: number; rule_id?: number; ip?: string; range?: '24h' | '7d' }) {
+  topIps(params: { node_id?: number; rule_id?: number; ip?: string; range?: '24h' | '7d'; limit?: number }) {
     const qs = new URLSearchParams()
     if (params.node_id) qs.set('node_id', String(params.node_id))
     if (params.ip) qs.set('ip', params.ip)
     if (params.rule_id) qs.set('rule_id', String(params.rule_id))
     if (params.range) qs.set('range', params.range)
+    if (params.limit) qs.set('limit', String(params.limit))
     return request<TopIpItem[]>(`/logs/connections/top-ips?${qs.toString()}`)
   },
   clear(kind: 'audit' | 'connections', beforeTs: number) {
