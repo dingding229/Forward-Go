@@ -117,6 +117,7 @@ c.commit()`;
           for (const item of ['安装', '编辑', '重置', '删除']) {
             assert.ok(menuText.includes(item), `更多下拉缺少「${item}」: ${menuText}`);
           }
+          await delay(200);
           await page.screenshot({ path: join(shots, 'nodes-more-menu-1280.png') });
           // Click 编辑 to verify modal opens
           await page.locator('.n-dropdown-option', { hasText: '编辑' }).click();
@@ -126,7 +127,7 @@ c.commit()`;
           // Click 更多 -> 删除 to verify confirm dialog
           await page.locator('tbody button', { hasText: '更多' }).first().click();
           await page.locator('.n-dropdown-option', { hasText: '删除' }).click();
-          await page.getByText('确认删除').waitFor({ state: 'visible', timeout: 5000 });
+          await page.getByRole('button', { name: '确认删除' }).waitFor({ state: 'visible', timeout: 5000 });
           await page.screenshot({ path: join(shots, 'nodes-delete-confirm-1280.png') });
           await page.getByRole('button', { name: '取消' }).click();
           report.dropdown = { items: ['安装', '编辑', '重置', '删除'], editModalOpened: true, deleteConfirmOpened: true };
