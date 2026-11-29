@@ -5,6 +5,9 @@ body = """
 {% if version == \"v2.0.0\" %}
 ### 升级说明
 - 从 edge 版切换到正式版时，被控必须用正式面板提供的安装命令重新安装，不能直接一键更新。首次切换后，正式版之间可以一键更新。
+{% elif version == "v2.2.0" %}
+### 升级说明
+- 从 2.1.x 升级后，面板在首次启动时将当时 `docker-compose.yml` 中的 `PANEL_URL` 和 `TRUSTED_PROXIES` 写入后台。此后请在「系统设置」页修改这两项；再修改 Compose 中的值不会覆盖后台设置。
 {% endif %}
 {% for group, commits in commits | group_by(attribute=\"group\") %}
 ### {{ group }}
