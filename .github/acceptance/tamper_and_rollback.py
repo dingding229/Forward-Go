@@ -188,7 +188,7 @@ point_bundle('v2.4.1-valid')
 assert req('/api/system/update/check', 'POST', {}, token=token_take)[0] == 200
 assert req('/api/system/update/apply', 'POST', {'version': '2.4.1'}, token=token_take)[0] == 202
 until(lambda: req('/api/system/info', token=token_take)[1].get('version') == '2.4.1', '升级到 2.4.1 失败', timeout=60)
-assert (data_take / 'upgrade' / '2.4.1').exists(), '升级目录 2.4.1 不存在'
+assert run(['sudo', 'test', '-d', str(data_take / 'upgrade' / '2.4.1')], check=False).returncode == 0, '升级目录 2.4.1 不存在'
 stop_container()
 start_container('forward-go-t23c:higher', data_take)
 def check_takeover():
@@ -197,7 +197,7 @@ def check_takeover():
         return v
     return None
 tk = until(check_takeover, '2.4.2 镜像接管失败', timeout=45)
-old_dir_exists = (data_take / 'upgrade' / '2.4.1').exists()
+old_dir_exists = run(['sudo', 'test', '-d', str(data_take / 'upgrade' / '2.4.1')], check=False).returncode == 0
 assert not old_dir_exists, '2.4.2 接管后未清理数据目录中的 2.4.1'
 results['takeover'] = {'passed': True, 'current': tk['current'], 'running_from': tk['running_from'], 'old_241_cleaned': True}
 print('[PASS] higher-version image takeover & prune 2.4.1', flush=True)
