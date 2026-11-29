@@ -59,27 +59,42 @@ try {
 
   // Start real v2.4.0 dual-stack agent (localhost resolves 127.0.0.1 + ::1)
   const d1 = join(tmp, 'agent-240-data'); mkdirSync(d1, { recursive: true });
-  procs.push(spawn(join(tmp, 't23-core/fwd-agent-240'), [], {
+  const a1 = spawn(join(tmp, 't23-core/fwd-agent-240'), [], {
     env: { ...process.env, PANEL_URL: 'http://localhost:18618', NODE_TOKEN: n1.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d1 },
-    stdio: 'ignore',
-  }));
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let a1Err = '';
+  a1.stderr.on('data', d => { a1Err += d.toString(); });
+  procs.push(a1);
   // Start real legacy v2.3.3 agent
   const d2 = join(tmp, 'agent-233-data'); mkdirSync(d2, { recursive: true });
-  procs.push(spawn(join(tmp, 't23-core/v233/fwd-agent-linux-amd64'), [], {
+  const a2 = spawn(join(tmp, 't23-core/v233/fwd-agent-linux-amd64'), [], {
     env: { ...process.env, PANEL_URL: 'http://127.0.0.1:18618', NODE_TOKEN: n2.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d2 },
-    stdio: 'ignore',
-  }));
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let a2Err = '';
+  a2.stderr.on('data', d => { a2Err += d.toString(); });
+  procs.push(a2);
 
+  let lastNodes = [];
   const dualNode = await until(async () => {
-    const list = await req('/api/nodes', { headers });
-    const x = list.find(n => n.id === n1.id);
+    lastNodes = await req('/api/nodes', { headers });
+    const x = lastNodes.find(n => n.id === n1.id);
     return x && x.online && x.ipv4 && x.ipv6 ? x : null;
-  }, 'v2.4.0 双栈被控上线并上报 IPv4+IPv6', 30000);
+  }, 'v2.4.0 双栈被控上线并上报 IPv4+IPv6', 30000).catch(e => {
+    console.error('nodes snapshot:', JSON.stringify(lastNodes));
+    console.error('a1 stderr:', a1Err.slice(-800));
+    throw e;
+  });
   const legacyNode = await until(async () => {
-    const list = await req('/api/nodes', { headers });
-    const x = list.find(n => n.id === n2.id);
+    lastNodes = await req('/api/nodes', { headers });
+    const x = lastNodes.find(n => n.id === n2.id);
     return x && x.online && (x.ipv4 || x.ip) ? x : null;
-  }, 'v2.3.3 旧版被控兼容上线', 30000);
+  }, 'v2.3.3 旧版被控兼容上线', 30000).catch(e => {
+    console.error('nodes snapshot:', JSON.stringify(lastNodes));
+    console.error('a2 stderr:', a2Err.slice(-800));
+    throw e;
+  });
 
   // Set realistic public dual-stack IP on n3 so hover popover renders real region + ASN
   const dbPath = join(dataDir, 'forward-go.db');
