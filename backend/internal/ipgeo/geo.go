@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
+	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 )
@@ -54,7 +55,8 @@ type cacheEntry struct {
 }
 
 type Resolver struct {
-	families [2]family
+	families      [2]family
+	downloadedASN *maxminddb.Reader
 	// Also protects the file-backed XDB searchers' seek/read sequences.
 	mu    sync.Mutex
 	lru   list.List
@@ -86,6 +88,10 @@ func Open(dir string) *Resolver {
 func (r *Resolver) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.downloadedASN != nil {
+		_ = r.downloadedASN.Close()
+		r.downloadedASN = nil
+	}
 	for i := range r.families {
 		if s := r.families[i].region; s != nil {
 			s.Close()
@@ -284,9 +290,13 @@ func (r *Resolver) Lookup(raw string) *Info {
 			info.Region = formatRegion(raw)
 		}
 	}
-	j := sort.Search(len(f.asn), func(j int) bool { return f.asn[j].last.Compare(ip) >= 0 })
-	if j < len(f.asn) && f.asn[j].first.Compare(ip) <= 0 {
-		info.ASN, info.ASName = f.asn[j].asn, f.asn[j].name
+	if r.downloadedASN != nil {
+		info.ASN, info.ASName, _ = lookupMMDB(r.downloadedASN, ip)
+	} else {
+		j := sort.Search(len(f.asn), func(j int) bool { return f.asn[j].last.Compare(ip) >= 0 })
+		if j < len(f.asn) && f.asn[j].first.Compare(ip) <= 0 {
+			info.ASN, info.ASName = f.asn[j].asn, f.asn[j].name
+		}
 	}
 	r.cache[ip] = r.lru.PushFront(cacheEntry{ip, info})
 	if r.lru.Len() > cacheSize {

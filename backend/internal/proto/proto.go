@@ -28,6 +28,7 @@ type Hello struct {
 	UpgradeSupported bool   `json:"upgrade_supported,omitempty"`
 	MergedSupported  bool   `json:"merged_supported,omitempty"`
 	LogsSupported    bool   `json:"logs_supported,omitempty"`
+	AddressProbes    bool   `json:"address_probes,omitempty"`
 	// Stream distinguishes durable outboxes when an agent data volume is replaced.
 	Stream string `json:"stream_id,omitempty"`
 }

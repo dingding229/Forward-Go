@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"os"
 	"time"
 
 	"forward-go/internal/proto"
@@ -32,7 +31,7 @@ func (s *server) job(arch string) (proto.Upgrade, error) {
 	if arch != "amd64" && arch != "arm64" {
 		return proto.Upgrade{}, bad("节点架构不受支持")
 	}
-	manifest, err := os.ReadFile("/opt/agent/checksums.txt")
+	manifest, err := s.agentDistribution().manifest()
 	if err != nil {
 		return proto.Upgrade{}, err
 	}

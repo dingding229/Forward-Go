@@ -222,7 +222,9 @@ func (s *server) agentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r) // recalculate on each hello using the current proxy snapshot
-	_, err = s.db.Exec(`UPDATE nodes SET last_seen=?,agent_version=?,core_version=?,ip=? WHERE id=?`, time.Now().Unix(), hello.Version, hello.CoreVersion, ip, id)
+	_, err = s.db.Exec(`UPDATE nodes SET last_seen=?,agent_version=?,core_version=?,ip=?,address_probes=?,
+		ipv4=CASE WHEN ? THEN ipv4 ELSE '' END,ipv6=CASE WHEN ? THEN ipv6 ELSE '' END WHERE id=?`,
+		time.Now().Unix(), hello.Version, hello.CoreVersion, ip, hello.AddressProbes, hello.AddressProbes, hello.AddressProbes, id)
 	if err == nil && hello.CoreVersion == coreReleaseVersion && !hello.CoreRolling {
 		var res sql.Result
 		res, err = s.db.Exec(`UPDATE upgrades SET state='done',msg='',updated_at=? WHERE node_id=? AND state='installing' AND target=?`, time.Now().Unix(), id, hello.Version)

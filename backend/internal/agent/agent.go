@@ -158,7 +158,7 @@ func Run(ctx context.Context, version string) (err error) {
 	a.reconcile(false)
 	a.sampler.read()
 	host, _ := os.Hostname()
-	hello := proto.Hello{Version: version, UpgradeSupported: true, LogsSupported: true, MergedSupported: true, Hostname: host, Arch: runtime.GOARCH, Stream: a.state.Stream, CoreVersion: coreVersion}
+	hello := proto.Hello{Version: version, UpgradeSupported: true, LogsSupported: true, AddressProbes: true, MergedSupported: true, Hostname: host, Arch: runtime.GOARCH, Stream: a.state.Stream, CoreVersion: coreVersion}
 	hello.CoreRolling = len(a.oldCoreWorkers()) > 0 || (a.deferCoreMigration && a.hasLegacyWorkers())
 	netCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -192,7 +192,7 @@ func connect(ctx context.Context, endpoint, token string, hello proto.Hello, eve
 		c, resp, err := dialer.DialContext(ctx, endpoint, headers)
 		if err == nil {
 			watch := context.AfterFunc(ctx, func() { c.Close() })
-			err = serveLink(ctx, c, hello, events)
+			err = serveLink(ctx, c, hello, events, func(ctx context.Context) { refreshAddresses(ctx, endpoint, token) })
 			watch()
 			c.Close()
 			select {
@@ -224,7 +224,15 @@ func send(c *websocket.Conn, msg proto.Message) error {
 	}
 	return c.WriteJSON(msg)
 }
-func serveLink(ctx context.Context, c *websocket.Conn, hello proto.Hello, events chan<- networkEvent) error {
+func serveLink(ctx context.Context, c *websocket.Conn, hello proto.Hello, events chan<- networkEvent, probe func(context.Context)) error {
+	probeCtx, stop := context.WithCancel(ctx)
+	var done chan struct{}
+	defer func() {
+		stop()
+		if done != nil {
+			<-done
+		}
+	}()
 	// hello is the only application frame written before the reader feeds the
 	// main loop; all subsequent data frames are written by that loop alone.
 	if err := send(c, proto.New("hello", hello)); err != nil {
@@ -238,6 +246,10 @@ func serveLink(ctx context.Context, c *websocket.Conn, hello proto.Hello, events
 			return err
 		}
 		_ = c.SetReadDeadline(time.Now().Add(50 * time.Second))
+		if msg.Type == "sync" && done == nil && probe != nil {
+			done = make(chan struct{})
+			go func() { defer close(done); probe(probeCtx) }()
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

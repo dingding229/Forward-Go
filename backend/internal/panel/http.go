@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +24,7 @@ import (
 
 	"forward-go/internal/ipgeo"
 	"forward-go/internal/logbuf"
+	"forward-go/internal/panelupdate"
 	"forward-go/web"
 )
 
@@ -39,7 +43,7 @@ type server struct {
 	setupReady                    bool
 	code                          resetCode
 	lastCode                      time.Time
-	distribution                  http.Handler
+	distribution                  agentAssets
 	zone                          *time.Location
 	mu                            sync.Mutex // serializes agent ownership, rule changes and reports
 	peers                         map[int64]*peer
@@ -51,6 +55,8 @@ type server struct {
 	changelog                     []changelogEntry
 	releaseInfo                   releaseCache
 	autoBackup                    *autoBackupRunner
+	ipData                        *ipDataManager
+	updater                       *systemUpdater
 }
 
 type apiError struct {
@@ -222,15 +228,23 @@ func (s *server) handler() http.Handler {
 	register("/api/settings/panel", map[string]endpoint{"GET": s.getAddressSettings, "PUT": s.putAddressSettings})
 	register("/api/settings/retention", map[string]endpoint{"GET": s.getRetentionSettings, "PUT": s.putRetentionSettings})
 	register("/api/system/info", map[string]endpoint{"GET": s.systemInfo})
+	register("/api/settings/ipdata", map[string]endpoint{"GET": s.getIPData, "PUT": s.putIPData})
+	register("/api/settings/ipdata/update", map[string]endpoint{"POST": s.startIPData})
+	register("/api/system/update", map[string]endpoint{"GET": s.getSystemUpdate, "PUT": s.putSystemUpdate})
+	register("/api/system/update/check", map[string]endpoint{"POST": s.checkSystemUpdate})
+	register("/api/system/update/apply", map[string]endpoint{"POST": s.applySystemUpdate})
 	register("/api/system/changelog", map[string]endpoint{"GET": s.systemChangelog})
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { respondError(w, missing("接口不存在")) })
 	static := web.Handler()
-	distribution := s.distribution
-	if distribution == nil {
-		distribution = productionAgentAssets()
-	}
+	distribution := s.agentDistribution()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w)
+		if r.URL.Path == "/agent/whoami" {
+			if err := s.agentWhoami(w, r); err != nil {
+				respondError(w, err)
+			}
+			return
+		}
 		if r.URL.Path == "/api/agent/ws" {
 			if r.Method != http.MethodGet {
 				w.Header().Set("Allow", "GET")
@@ -261,7 +275,7 @@ func (s *server) handler() http.Handler {
 	})
 }
 
-func Run(ctx context.Context, version, agentVersion string) error {
+func runPanel(ctx context.Context, version, agentVersion string, boot Boot) error {
 	ctx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	store := logbuf.New[logbuf.Entry](2000)
@@ -291,11 +305,14 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if err = s.loadSettings(ctx); err != nil {
 		return err
 	}
-	if s.changelog, err = loadChangelog(); err != nil {
-		slog.Warn("读取版本更新日志失败", "error", err)
+	if boot.Installed != nil {
+		s.distribution = agentAssets{boot.Installed.Distribution}
+		s.changelog, err = readChangelog(bytes.NewReader(boot.Installed.Changelog))
+	} else {
+		s.changelog, err = loadChangelog()
 	}
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("CHECK_UPDATE")), "false") {
-		go s.releaseInfo.run(ctx)
+	if err != nil {
+		slog.Warn("读取版本更新日志失败", "error", err)
 	}
 
 	if _, err = admin(db); errors.Is(err, sql.ErrNoRows) {
@@ -312,8 +329,32 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if _, err = db.Exec(`UPDATE rules SET status='pending',status_msg=''`); err != nil {
 		return err
 	}
-	s.geo = ipgeo.Open("/opt/ipgeo")
+	geo, geoErr := ipgeo.OpenUpdater("/opt/ipgeo", filepath.Join(data, "ipgeo"))
+	s.geo = geo.Resolver
 	defer s.geo.Close()
+	if s.ipData, err = newIPData(ctx, s, geo); err != nil {
+		return err
+	}
+	if geoErr != nil {
+		slog.Warn("打开下载的 IP 数据失败，继续使用可用数据", "error", geoErr)
+		s.ipData.status.Error = geoErr.Error()
+	}
+	var restarting atomic.Bool
+	if s.updater, err = newSystemUpdater(ctx, s, data, boot, func() { restarting.Store(true); cancelRun() }); err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", listen)
+	if err != nil {
+		return fmt.Errorf("LISTEN 启动监听失败: %w", err)
+	}
+	defer listener.Close()
+	if boot.Ready != nil {
+		if err = boot.Ready(); err != nil {
+			return err
+		}
+	}
+	s.ipData.schedule()
+	s.updater.schedule()
 	h := &http.Server{Addr: listen, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	routes := os.DirFS(proxyRouteDir)
@@ -340,13 +381,18 @@ func Run(ctx context.Context, version, agentVersion string) error {
 		_ = h.Shutdown(c)
 	}()
 	slog.Info("[Forward-Go] 面板启动", "listen", h.Addr, "version", version)
-	err = h.ListenAndServe()
+	err = h.Serve(listener)
 	cancelRun()
 	<-backupStopped
 	s.autoBackup.wait()
 	<-shutdown
 	<-maintenance
 	<-proxiesStopped
+	s.ipData.wg.Wait()
+	s.updater.wg.Wait()
+	if restarting.Load() {
+		return panelupdate.ErrRestart
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

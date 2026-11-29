@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"forward-go/internal/panel"
+	"forward-go/internal/panelupdate"
 	"forward-go/internal/seal"
 	"golang.org/x/term"
 )
@@ -21,11 +22,26 @@ var agentVersion = "0.0.0-dev"
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, panelupdate.ErrRestart) {
+			os.Exit(panelupdate.RestartExit)
+		}
 		slog.Error("[Forward-Go] 运行失败", "error", err)
 		os.Exit(1)
 	}
 }
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "--selftest" {
+		fmt.Println(version)
+		return nil
+	}
+	if len(args) == 2 && args[0] == "--upgrade-worker" {
+		if args[1] != version || os.Geteuid() == 0 {
+			return errors.New("无效的面板升级进程")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return panel.RunWorker(ctx, version, agentVersion)
+	}
 	if len(args) == 0 || len(args) == 1 && args[0] == "panel" {
 		if err := panel.DropPrivileges(); err != nil {
 			return err

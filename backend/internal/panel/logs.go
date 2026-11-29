@@ -41,6 +41,10 @@ var auditRoutes = map[string]auditSpec{
 	"POST /api/rules/{id}/reset-traffic": {"rule.reset_traffic", "rule", "清零规则流量"},
 	"POST /api/backup/export":            {"backup.export", "backup", "导出备份"},
 	"POST /api/backup/import":            {"backup.import", "backup", "导入备份"},
+	"PUT /api/settings/ipdata":           {"ipdata.settings", "settings", "修改 IP 数据更新设置"},
+	"POST /api/settings/ipdata/update":   {"ipdata.update", "settings", "触发 IP 数据更新"},
+	"PUT /api/system/update":             {"system.update.settings", "settings", "修改面板更新设置"},
+	"POST /api/system/update/apply":      {"system.update.apply", "settings", "发起面板在线升级"},
 	"PUT /api/settings/panel":            {"settings.panel", "settings", "修改面板设置"},
 	"PUT /api/settings/retention":        {"settings.retention", "settings", "修改日志留存设置"},
 	"PUT /api/backup/auto":               {"backup.auto.update", "backup", "修改自动备份配置"},
@@ -77,9 +81,9 @@ func createdTarget(r *http.Request, id int64) {
 	}
 }
 
-// Only field-whitelisted, validated settings structs are passed by the three
-// settings mutation handlers. Failed or unrelated requests use a fixed label.
-func changedSettings[T addressSettings | retentionSettings | autoBackupConfig](r *http.Request, before, after T) {
+// Only field-whitelisted, validated settings structs are passed by settings
+// mutation handlers. Failed or unrelated requests use a fixed label.
+func changedSettings[T addressSettings | retentionSettings | autoBackupConfig | ipDataConfig | systemUpdateConfig](r *http.Request, before, after T) {
 	if event, ok := r.Context().Value(auditKey{}).(*auditEvent); ok {
 		event.changes, _ = json.Marshal(struct {
 			Before T `json:"before"`

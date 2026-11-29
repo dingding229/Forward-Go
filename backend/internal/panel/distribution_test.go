@@ -20,12 +20,12 @@ func TestPublicAgentDistribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.distribution = agentAssets(fstest.MapFS{
+	s.distribution = agentAssets{fstest.MapFS{
 		"checksums.txt":   {Data: []byte(manifest)},
 		"signing.pub":     {Data: []byte(pub + "\n")},
 		"amd64/fwd-agent": {Data: []byte(payload)},
 		"arm64/fwd-core":  {Data: []byte(payload)},
-	})
+	}}
 	h := s.handler()
 	w := request(t, h, "GET", "/agent/install.sh", "", "", 200)
 	if !strings.Contains(w.Body.String(), "public_keys='"+pub+"'") || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/x-shellscript") {
@@ -49,4 +49,17 @@ func TestPublicAgentDistribution(t *testing.T) {
 	request(t, h, http.MethodGet, "/agent/download/fwd-core?arch=amd64", "", "", 404)
 	request(t, h, http.MethodGet, "/agent/unknown", "", "", 404)
 	request(t, h, http.MethodPost, "/agent/install.sh", "", "", 405)
+}
+
+func TestAgentUpgradeUsesActiveDistribution(t *testing.T) {
+	s, _ := testPanel(t)
+	const agentSum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const coreSum = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	s.distribution = agentAssets{fstest.MapFS{"checksums.txt": {Data: []byte(
+		agentSum + "  amd64/fwd-agent\n" + coreSum + "  amd64/fwd-core\n",
+	)}}}
+	job, err := s.job("amd64")
+	if err != nil || job.AgentSHA != agentSum || job.CoreSHA != coreSum || job.Version != s.agentVersion {
+		t.Fatalf("job does not match active distribution: %+v, %v", job, err)
+	}
 }

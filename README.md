@@ -84,7 +84,7 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 | `AUDIT_LOG_DAYS` / `CONN_LOG_DAYS` / `TRAFFIC_HISTORY_DAYS` | 审计日志 7–3650 天（默认 90）、连接日志 1–90 天（默认 7）、流量历史 7–3650 天（默认 90） |
 | `LISTEN` / `DATA_DIR` | 容器内监听地址 / 数据目录，默认 `:18888` / `/var/lib/forward-go`。这是启动参数，不在页面配置；修改后同步调整 `ports` 的容器端口 / `volumes` 的容器路径 |
 | `TZ` | 时区，影响日志时间、每日统计和自动备份时间。默认 `Asia/Shanghai` |
-| `CHECK_UPDATE` | 是否检查 GitHub 上有没有新版本，默认 `"true"`；设为 `"false"` 从而关闭版本检查 |
+| `CHECK_UPDATE` | 面板自动检查 GitHub 正式版的初始值，默认 `"true"`；保存过系统设置后以数据库为准 |
 | `JWT_SECRET` | 登录凭证的签名密钥。默认不填，首次启动时自动生成并保存在数据库里；如果手动填写，请执行 `chmod 600 docker-compose.yml` |
 
 容器启动参数、镜像和挂载仍在 Compose 中配置，改完执行 `docker compose up -d`。宿主机数据默认保存在 `./data`。
@@ -108,11 +108,14 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 
 ### 升级面板
 
-```bash
-docker compose pull && docker compose up -d
-```
+- **在线升级**：在「系统设置 → 面板在线升级」检查并应用较新的正式版。面板从官方 GitHub Release 下载程序和被控分发文件到数据目录，不需要挂载 `docker.sock`。自动检查只提醒，不会自动安装。旧镜像没有此入口时，先用下面的方式升级。
+- **更新镜像**：执行 `docker compose pull && docker compose up -d`。新镜像版本追平或超过在线安装的版本后，面板改用镜像版本并清理已取代的在线升级文件。在线升级不更新镜像中的操作系统和依赖；需要更新这些组件时，请拉取新镜像。
 
-重建面板不会影响已经在运行的转发。如果某条规则的转发目标就是面板自己，这条规则会短暂不可用。
+在线升级用镜像内置的正式公钥校验 Ed25519 签名和文件 SHA-256，只允许在线安装高于当前运行版本的正式版；每次启动都会重新校验，且数据目录的候选版本必须高于镜像自带版本。升级前在数据目录的 `backups/` 中保存 `forward-go-pre-upgrade-*.sqlite` 完整数据库快照。新版本未在 90 秒内确认启动，或连续启动失败三次，会回退到上一已验证版本或镜像版本；设置页会显示原因。数据目录须可写且未开启 `noexec`，不满足时请用更新镜像的方式。
+
+自动回退只回退程序，不覆盖数据库。如果新版迁移造成旧版不兼容，先停掉面板并留存当前整个数据目录；确认没有待启用的失败版本后，将升级前快照恢复为 `panel.db`，移开残留的 `panel.db-wal` 和 `panel.db-shm`，保留属主和 `0600` 权限后再启动。恢复快照会丢失其后的变更。完整快照包含账号和节点令牌，应按敏感数据保管。
+
+重启或重建面板不会停止已在运行的转发；如果转发目标就是面板，这些连接会短暂不可用。
 
 ### 更新被控
 
@@ -162,7 +165,7 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --uninstall
 
 ### IP 归属地与 ASN
 
-节点、审计与连接日志、来源 IP 排行及 IP 字面量转发目标使用随镜像分发的离线数据库。归属地来自 [ip2region](https://github.com/lionsoul2014/ip2region)（Apache-2.0），ASN 来自 [IP Geolocation by DB-IP](https://db-ip.com/) 的 IP to ASN Lite（CC BY 4.0）。构建时校验数据；运行时不联网查询，也不解析规则中的域名。地理信息为数据库估计，不代表实际物理位置。损坏或缺失的数据项留空，不影响面板运行。
+节点、审计与连接日志、来源 IP 排行及 IP 字面量转发目标使用随镜像分发的离线数据库。归属地来自 [ip2region](https://github.com/lionsoul2014/ip2region)（Apache-2.0），ASN 来自 [IP Geolocation by DB-IP](https://db-ip.com/) 的 IP to ASN Lite（CC BY 4.0）。默认每 30 天从官方来源检查数据更新，可在「系统设置 → 离线 IP 数据」改为 7 天、关闭自动更新或手动检查。仅下载数据文件，不上传或联网查询任何业务 IP，也不解析规则中的域名。校验失败会保留已生效数据；每个来源保留上一已验证版本。地理信息为数据库估计，不代表实际物理位置。损坏或缺失的数据项留空，不影响面板运行。
 
 ### 流量统计
 

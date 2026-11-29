@@ -297,7 +297,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 
 - `GET /api/system/info` → `{"version","agent_version","core_version","panel_url","latest_version?","update_available"}`。
 - `GET /api/system/changelog?from=<版本>&to=<版本>` → `[{"version","date","sections":{"新功能":[...]}}]`。语义化版本范围左开右闭，两端可选。
-- 面板默认后台查询公开发布，可用 `CHECK_UPDATE=false` 关闭；失败不影响其他接口。
+- 面板默认每 6 小时检查公开正式版，只提醒、不自动安装。`CHECK_UPDATE=false` 可关闭初始默认值；保存后以数据库设置为准。
 
 ## 11. 系统设置
 
@@ -313,3 +313,30 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - 规则响应可包含 `target_geo`，按原始目标字符串（`host:port`）索引 `ip_geo` 同结构的对象，涵盖主目标和备用目标。只查询 IP 字面量，不解析域名。归属地、ASN 不进入备份。
 - 面板设置响应的只读 `cloudflare_proxy` 表示已内置 Cloudflare 网段。`clientIP` 仅当直连来源或从右往左走过的可信代理链到达 Cloudflare 网段时，才采用单个合法 `CF-Connecting-IP`；该头缺失或非法时继续向左解析 XFF。普通公网直连不能使用转发头。登录限速、审计和 WebSocket 握手都使用此规则，每次节点 `hello` 重新记录来源。
 - 创建规则省略 `protocol` 时默认 `tcp`；更新不传时保留现有协议。导入的旧备份没有协议（或为空）时，保留旧表单的 `tcp+udp` 默认；显式协议原样验证与恢复。
+
+- 节点对象保留 `ip`、`ip_geo`，新增 `ipv4`、`ipv6`（无地址时为空字符串），及可省略的 `ipv4_geo`、`ipv6_geo`（结构同 `ip_geo`）。支持探测的被控在 WebSocket 初次同步后及每小时强制用 `tcp4`、`tcp6` 请求面板：`GET /agent/whoami?family=4` / `?family=6`，通过 `Authorization: Bearer <节点令牌>` 鉴权，来源地址沿用可信代理与 Cloudflare 识别规则。来源与请求地址族一致时返回 `200 {"ip":"…"}` 并记录地址；不一致返回 `204`。随后 `POST /agent/whoami` 提交 `{"ipv4":true,"ipv6":false}` 一类结果（返回 `204`），清空本轮探测失败的地址族。旧被控仅按 WebSocket 来源填对应地址族。
+
+## 13. 离线 IP 数据更新
+
+以下接口均需管理员登录：
+
+- `GET /api/settings/ipdata` 返回 `auto_update`、`interval_days`、`updating`、`last_check_at`（Unix 秒，未检查为 `0`）、`last_error` 和 `sources`。每个来源包含 `key`（`ip2region` / `dbip_asn`）、`name`、`license`、`url`、`version`、`updated_at`（Unix 秒）、`size`（字节）、`origin`（`image` / `downloaded`）。
+- `PUT /api/settings/ipdata` 提交 `{"auto_update":true,"interval_days":30}`，周期只允许 `7` / `30`，返回同 GET。默认开关开启、周期 30 天。
+- `POST /api/settings/ipdata/update` 手动触发，返回 `202 {"started":true}`；已在更新时返回 `409`。通过 GET 轮询 `updating` 和 `last_error`。设置修改、手动触发及结果写入审计。
+- ip2region 用 `https://api.github.com/repos/lionsoul2014/ip2region/commits?path=data&per_page=1` 获取数据提交，再从 `https://raw.githubusercontent.com/lionsoul2014/ip2region/<提交>/data/` 下载两种地址族的 XDB。DB-IP 文件为 `https://download.db-ip.com/free/dbip-asn-lite-YYYY-MM.mmdb.gz`。支持标准 `HTTPS_PROXY`；不发送业务 IP。上游文件未签名，启用前检查大小、解压、格式和已知地址。每个来源独立原子切换，保留上一版本并清空查询缓存。启动时，只有较新且仍通过校验的下载版才优先于内置数据。
+
+## 14. 面板在线升级
+
+以下接口均需管理员登录：
+
+- `GET /api/system/update` 返回 `current`、`latest`、`available`、`published_at`（Unix 秒）、`notes`（Markdown）、`release_url`、`checked_at`（Unix 秒）、`auto_check`、`state`（`idle` / `checking` / `downloading` / `verifying` / `ready` / `restarting` / `failed`）、`progress`（0–100）、`error`、`running_from`（`image` / `data`）。`GET /api/system/info` 的 `update_available` 供侧边栏使用。
+- `POST /api/system/update/check` 立即检查固定仓库 `dingding229/Forward-Go` 的正式 Release，返回同 GET。`PUT /api/system/update` 提交 `{"auto_check":true}`，返回同 GET。
+- `POST /api/system/update/apply` 提交 `{"version":"2.4.0"}`（不带 `v`），必须是已检查到的、更高的正式版；接受后返回 `202 {"started":true}`，已有操作时返回 `409`。轮询 GET 查看进度；`restarting` 时面板短暂不可用，可每 2 秒请求 `/api/system/info`，新版本上线后刷新；等待超过 120 秒时提示超时，并显示能取得的错误。检查、设置、升级及失败均写审计。
+
+### 版本清单与签名
+
+- GitHub Release 附件：`forward-go-release.json`、`forward-go-release.json.sig`、`forward-go-panel-linux-amd64.tar.gz`、`forward-go-panel-linux-arm64.tar.gz`。现有被控附件保持不变。
+- 清单为 UTF-8 JSON：`format` 固定为 `1`；`version` 为不带 `v` 的正式版本；`assets` 按 `amd64` / `arm64` 索引。每项声明 `name`、`size`（压缩包字节数）、`sha256`（小写十六进制）和 `files`（相对路径到 `{ "size": …, "sha256": "…" }` 的映射）。
+- `.sig` 为标准 Base64 编码的 Ed25519 签名，末尾可带换行；签名消息为 ASCII 前缀 `Forward-Go panel release manifest v1\n`（末尾为实际 LF）拼接清单的原始字节，包括清单末尾的换行。不需重排或重新序列化 JSON。验签信任镜像中编译进去的正式公钥，不信任数据目录提供的公钥。
+- 包内仅允许清单列出的普通文件：`forward-go`（嵌入前端）、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`licenses/ip2region.txt`、`agent/checksums.txt`、`agent/signing.pub`，以及 `agent/{amd64,arm64}/` 下的 `fwd-agent`、`fwd-core` 与各自 `.sig`。升级包不包含 IP 数据；查询继续使用已校验的下载版或当前镜像的内置数据。
+- 解包拒绝路径穿越、链接和重复项；自检通过并完成 SQLite 快照后，才写入待启用版本。镜像程序一直管理启动和回退：每次校验签名与落盘文件哈希，仅从验过的密封快照启动 Linux 子进程；新版本确认启动后仍监控连续早退。失败时回退程序，不自动覆盖 SQLite；迁移不兼容时按 README 恢复升级前快照。

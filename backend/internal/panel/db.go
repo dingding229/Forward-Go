@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS nodes (
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, remark TEXT NOT NULL,
  token TEXT NOT NULL UNIQUE, last_seen INTEGER NOT NULL DEFAULT 0,
- agent_version TEXT NOT NULL DEFAULT '', core_version TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
- sys TEXT NOT NULL DEFAULT 'null', conns_dropped INTEGER NOT NULL DEFAULT 0, core_mode TEXT NOT NULL DEFAULT 'per_rule', created_at INTEGER NOT NULL
+ agent_version TEXT NOT NULL DEFAULT '', core_version TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', ipv4 TEXT NOT NULL DEFAULT '', ipv6 TEXT NOT NULL DEFAULT '',
+ address_probes INTEGER NOT NULL DEFAULT 0, sys TEXT NOT NULL DEFAULT 'null', conns_dropped INTEGER NOT NULL DEFAULT 0, core_mode TEXT NOT NULL DEFAULT 'per_rule', created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS rules (
  id INTEGER PRIMARY KEY AUTOINCREMENT, node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -124,18 +124,23 @@ func openDB(dir string) (*sql.DB, error) {
 }
 
 type node struct {
-	ID               int64         `json:"id"`
-	Name             string        `json:"name"`
-	Remark           string        `json:"remark"`
-	Token            string        `json:"token,omitempty"`
-	Online           bool          `json:"online"`
-	LastSeen         int64         `json:"last_seen"`
-	AgentVersion     string        `json:"agent_version"`
-	CoreVersion      string        `json:"core_version"`
-	Upgrade          upgradeInfo   `json:"upgrade"`
-	UpgradeAvailable bool          `json:"upgrade_available"`
-	IP               string        `json:"ip"`
-	IPGeo            *ipgeo.Info   `json:"ip_geo,omitempty"`
+	ID               int64       `json:"id"`
+	Name             string      `json:"name"`
+	Remark           string      `json:"remark"`
+	Token            string      `json:"token,omitempty"`
+	Online           bool        `json:"online"`
+	LastSeen         int64       `json:"last_seen"`
+	AgentVersion     string      `json:"agent_version"`
+	CoreVersion      string      `json:"core_version"`
+	Upgrade          upgradeInfo `json:"upgrade"`
+	UpgradeAvailable bool        `json:"upgrade_available"`
+	IP               string      `json:"ip"`
+	IPGeo            *ipgeo.Info `json:"ip_geo,omitempty"`
+	IPv4             string      `json:"ipv4"`
+	IPv6             string      `json:"ipv6"`
+	IPv4Geo          *ipgeo.Info `json:"ipv4_geo,omitempty"`
+	IPv6Geo          *ipgeo.Info `json:"ipv6_geo,omitempty"`
+	addressProbes    bool
 	Sys              *proto.System `json:"sys"`
 	RuleCount        int64         `json:"rule_count"`
 	TrafficUp        int64         `json:"traffic_up"`
@@ -146,7 +151,7 @@ type node struct {
 	ConnsDropped     int64         `json:"conns_dropped"`
 }
 
-const nodeSelect = `SELECT n.id,n.name,n.remark,n.token,n.last_seen,n.agent_version,n.core_version,n.ip,n.sys,
+const nodeSelect = `SELECT n.id,n.name,n.remark,n.token,n.last_seen,n.agent_version,n.core_version,n.ip,n.ipv4,n.ipv6,n.address_probes,n.sys,
  COUNT(r.id),COALESCE(SUM(r.traffic_up),0),COALESCE(SUM(r.traffic_down),0),n.created_at,n.conns_dropped,COALESCE(u.state,'idle'),COALESCE(u.msg,''),COALESCE(u.target,''),COALESCE(u.updated_at,0),n.core_mode,
  (SELECT COUNT(DISTINCT h.target) FROM target_health h JOIN rules hr ON hr.id=h.rule_id WHERE hr.node_id=n.id AND h.ok=0 AND hr.enabled=1 AND hr.health_check=1)
  FROM nodes n LEFT JOIN rules r ON n.id=r.node_id LEFT JOIN upgrades u ON u.node_id=n.id`
@@ -155,7 +160,7 @@ type scanner interface{ Scan(...any) error }
 
 func scanNode(s scanner) (n node, err error) {
 	var raw string
-	err = s.Scan(&n.ID, &n.Name, &n.Remark, &n.Token, &n.LastSeen, &n.AgentVersion, &n.CoreVersion, &n.IP, &raw,
+	err = s.Scan(&n.ID, &n.Name, &n.Remark, &n.Token, &n.LastSeen, &n.AgentVersion, &n.CoreVersion, &n.IP, &n.IPv4, &n.IPv6, &n.addressProbes, &raw,
 		&n.RuleCount, &n.TrafficUp, &n.TrafficDown, &n.CreatedAt, &n.ConnsDropped, &n.Upgrade.State, &n.Upgrade.Msg, &n.Upgrade.Target, &n.Upgrade.UpdatedAt, &n.CoreMode, &n.UnhealthyTargets)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &n.Sys)
@@ -308,6 +313,18 @@ func migrate(db *sql.DB) error {
 	}
 	if !has["core_mode"] {
 		if _, err = tx.Exec(`ALTER TABLE nodes ADD COLUMN core_mode TEXT NOT NULL DEFAULT 'per_rule'`); err != nil {
+			return err
+		}
+	}
+	for _, field := range []string{"ipv4", "ipv6"} {
+		if !has[field] {
+			if _, err = tx.Exec(`ALTER TABLE nodes ADD COLUMN ` + field + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	if !has["address_probes"] {
+		if _, err = tx.Exec(`ALTER TABLE nodes ADD COLUMN address_probes INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}

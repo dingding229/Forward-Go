@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"forward-go/internal/panelupdate"
 	"forward-go/internal/seal"
 )
 
@@ -27,6 +28,9 @@ func run() error {
 	version := flag.String("version", "", "semantic version")
 	check := flag.Bool("check", false, "validate keys and print only the public keys")
 	pubfile := flag.String("public", "release/signing.pub", "formal public keys")
+	binaries := flag.String("panel-binaries", "", "multi-platform Docker panel export")
+	out := flag.String("panel-out", "", "signed panel package output")
+	changelog := flag.String("changelog", "../CHANGELOG.md", "panel changelog")
 	flag.Parse()
 	key, err := seal.Seed(os.Getenv("RELEASE_SIGNING_KEY"))
 	if err != nil {
@@ -65,6 +69,12 @@ func run() error {
 	}
 	if seal.Version(*version) == "" || seal.Version(*version) != *version {
 		return errors.New("invalid signing version")
+	}
+	if *binaries != "" || *out != "" {
+		if *binaries == "" || *out == "" {
+			return errors.New("panel-binaries and panel-out must be supplied together")
+		}
+		return panelupdate.Publish(*out, *binaries, *stage, *changelog, *version, key)
 	}
 	manifest := fmt.Sprintf("# version=%s\n", *version)
 	for _, arch := range []string{"amd64", "arm64"} {

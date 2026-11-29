@@ -18,7 +18,6 @@ import (
 )
 
 const releaseURL = "https://api.github.com/repos/dingding229/forward-go/releases/latest"
-const releaseInterval = 12 * time.Hour
 
 var changelogHeading = regexp.MustCompile(`^##\s+(\[v?[^\]\s]+\]|v?[^\s]+)\s*(?:-|–)?\s*(\d{4}-\d{2}-\d{2})\s*$`)
 var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$`)
@@ -169,22 +168,6 @@ func latestRelease(ctx context.Context, client *http.Client, address string) str
 
 type releaseCache struct{ value atomic.Pointer[string] }
 
-func (c *releaseCache) run(ctx context.Context) {
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	ticker := time.NewTicker(releaseInterval)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		if v := latestRelease(ctx, client, releaseURL); v != "" {
-			c.value.Store(&v)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
 func (s *server) systemInfo(w http.ResponseWriter, _ *http.Request) error {
 	out := struct {
 		Version         string `json:"version"`
@@ -194,7 +177,10 @@ func (s *server) systemInfo(w http.ResponseWriter, _ *http.Request) error {
 		LatestVersion   string `json:"latest_version,omitempty"`
 		UpdateAvailable bool   `json:"update_available"`
 	}{Version: s.version, AgentVersion: s.agentVersion, CoreVersion: coreReleaseVersion, PanelURL: s.settings().PanelURL}
-	if latest := s.releaseInfo.value.Load(); latest != nil {
+	if s.updater != nil {
+		view := s.updater.status()
+		out.LatestVersion, out.UpdateAvailable = view.Latest, view.Available
+	} else if latest := s.releaseInfo.value.Load(); latest != nil {
 		out.LatestVersion = *latest
 		if v := releaseVersion(s.version); v != "" {
 			out.UpdateAvailable = semver.Compare(releaseVersion(*latest), v) > 0
