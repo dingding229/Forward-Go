@@ -97,7 +97,7 @@ p = Path('cmd/forward-go/main.go')
 s = p.read_text()
 old = 'return panel.RunWorker(ctx, version, agentVersion)'
 assert s.count(old) == 1
-p.write_text(s.replace(old, 'return errors.New("acceptance simulated crash")'))
+p.write_text(s.replace(old, '_ = ctx; return errors.New("acceptance simulated crash")'))
 PY
 mkdir -p "$RUNNER_TEMP/t23-crash-bins/linux_amd64" "$RUNNER_TEMP/t23-crash-bins/linux_arm64"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=2.4.1 -X main.agentVersion=2.4.1" -o "$RUNNER_TEMP/t23-crash-bins/linux_amd64/forward-go" ./cmd/forward-go
