@@ -99,9 +99,14 @@ try {
   });
 
   // Set realistic public dual-stack IP on n3 so hover popover renders real region + ASN
-  const dbPath = join(dataDir, 'forward-go.db');
-  const pySql = `import sqlite3, time; c=sqlite3.connect('${dbPath}'); c.execute("UPDATE nodes SET ip='1.1.1.1', ipv4='1.1.1.1', ipv6='2606:4700:4700::1111', last_seen=? WHERE id=?", (int(time.time())-9, ${n3.id})); c.commit()`;
-  assert.equal(spawnSync('sudo', ['python3', '-c', pySql], { encoding: 'utf8' }).status, 0);
+  const pySql = `import glob, sqlite3, time
+dbs = glob.glob('${dataDir}/*.db') + glob.glob('${dataDir}/*.sqlite')
+assert dbs, 'no sqlite db in ${dataDir}'
+c = sqlite3.connect(dbs[0])
+c.execute("UPDATE nodes SET ip='1.1.1.1', ipv4='1.1.1.1', ipv6='2606:4700:4700::1111', last_seen=? WHERE id=?", (int(time.time())-9, ${n3.id}))
+c.commit()`;
+  const sqlRes = spawnSync('sudo', ['python3', '-c', pySql], { encoding: 'utf8' });
+  assert.equal(sqlRes.status, 0, sqlRes.stderr);
 
   // Create realistic forwarding rules
   await req('/api/rules', { method: 'POST', headers, body: JSON.stringify({ node_id: n1.id, name: '日本媒体中转专线', listen_port: 21001, remote: '1.1.1.1:443', protocol: 'tcp+udp', enabled: true }) });
