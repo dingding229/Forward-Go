@@ -51,7 +51,6 @@ try {
   await card.getByRole('button', { name: '检查更新', exact: true }).click();
   await card.getByText('可升级', { exact: true }).waitFor();
   await page.screenshot({path: shot('01-before')});
-  const oldOrigin = await page.evaluate(() => performance.timeOrigin);
   let acceptStarted = false;
   let activeWasReturned = false;
   const samples = [];
@@ -69,7 +68,7 @@ try {
   await card.getByRole('button', {name: '立即升级', exact: true}).click();
   const confirm = page.getByRole('dialog').getByRole('button', {name: '立即升级', exact: true});
   const complete = Promise.all([
-    page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 125000 }),
+    page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame(), timeout: 125000 }),
     page.getByText('面板已升级至 2.4.1，即将刷新页面', { exact: true })
       .waitFor({ state: 'visible', timeout: 120000 })
       .then(() => page.screenshot({path: shot('03-success-message'), animations: 'disabled', timeout: 800})),
@@ -90,7 +89,10 @@ try {
   const files = spawnSync('sudo', ['find', join(tmp, 't23-data/backups'), '-name', 'forward-go-pre-upgrade-2.4.1-*.sqlite', '-size', '+0c', '-type', 'f', '-print'], {encoding: 'utf8'});
   assert.ok(files.status === 0 && files.stdout.trim(), '缺少升级前数据库快照');
   const browserError = await complete;
-  const reloaded = await page.evaluate(old => performance.timeOrigin !== old, oldOrigin).catch(() => false);
+  const reloaded = browserError ? false : Boolean(await page.waitForFunction(
+    () => performance.getEntriesByType('navigation')[0]?.type === 'reload',
+    undefined, { timeout: 12000 },
+  ).then(handle => handle.dispose().then(() => true), () => false));
   const result = { mode, version: after.current, running_from: after.running_from, backup: true, new_distribution: true, samples, automatic_reload: reloaded, browser_error: browserError?.message };
   await writeFile(join(shots, `${mode}-result.json`), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));

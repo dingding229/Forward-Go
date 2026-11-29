@@ -31,6 +31,7 @@ jobs:
           cd "$RUNNER_TEMP/t23-browser"
           node browser.mjs fast
       - name: 浏览器验收经过重启状态的升级
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           docker rm -f forward-go-t23b-base >/dev/null
           mv "$RUNNER_TEMP/t23-data" "$RUNNER_TEMP/t23-data-fast"
