@@ -70,6 +70,10 @@ export interface NodeItem {
   core_mode?: CoreMode
   ip: string
   ip_geo?: IpGeo
+  ipv4?: string
+  ipv6?: string
+  ipv4_geo?: IpGeo
+  ipv6_geo?: IpGeo
   sys: NodeSys | null
   rule_count: number
   traffic_up: number
@@ -307,4 +311,46 @@ export interface RetentionSettings {
   audit_log_days: number
   conn_log_days: number
   traffic_history_days: number
+}
+
+export interface IpDataSource {
+  key: string
+  name: string
+  license: string
+  url: string
+  version: string
+  updated_at: number
+  size: number
+  origin: 'image' | 'downloaded' | string
+}
+
+export interface IpDataSettings {
+  auto_update: boolean
+  interval_days: number
+  updating: boolean
+  last_check_at: number
+  last_error: string
+  sources: IpDataSource[]
+}
+
+export interface IpDataSettingsUpdate {
+  auto_update: boolean
+  interval_days: number
+}
+
+export type SystemUpdateState = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'restarting' | 'failed'
+
+export interface SystemUpdateStatus {
+  current: string
+  latest: string
+  available: boolean
+  published_at: number
+  notes: string
+  release_url: string
+  checked_at: number
+  auto_check: boolean
+  state: SystemUpdateState
+  progress: number
+  error: string
+  running_from: 'image' | 'data' | string
 }

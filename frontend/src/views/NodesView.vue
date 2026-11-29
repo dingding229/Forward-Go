@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import GeoAttribution from '@/components/GeoAttribution.vue'
-import IpDetails from '@/components/IpDetails.vue'
+import NodeIpCell from '@/components/NodeIpCell.vue'
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NSpace, NTag, NTooltip, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
@@ -200,11 +199,15 @@ function renderUpgradeBadge(row: NodeItem) {
   return null
 }
 
+const hasAnyUpgradeAction = computed(() =>
+  nodes.value.some((row) => row.online && (row.upgrade_available || row.upgrade?.state === 'failed')),
+)
+
 const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '名称',
     key: 'name',
-    minWidth: 96,
+    minWidth: 112,
     render(row) {
       return h('div', { style: 'min-width: 0' }, [
         h(
@@ -226,7 +229,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '状态',
     key: 'online',
-    width: 58,
+    width: 64,
     render(row) {
       return h('span', { style: 'white-space: nowrap' }, [
         h('span', { class: ['status-dot', row.online ? 'online' : 'offline'] }),
@@ -237,13 +240,13 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: 'IP',
     key: 'ip',
-    width: 150,
-    render: (row) => h(IpDetails, { ip: row.ip, geo: row.ip_geo }),
+    width: 120,
+    render: (row) => h(NodeIpCell, { node: row, trigger: 'hover' }),
   },
   {
     title: 'CPU / 内存',
     key: 'sys',
-    width: 112,
+    width: 116,
     render(row) {
       if (!row.sys || !row.sys.mem_total) return '-'
       const memPct = Math.round((row.sys.mem_used / row.sys.mem_total) * 100)
@@ -258,7 +261,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '被控版本',
     key: 'agent_version',
-    width: 106,
+    width: 114,
     render(row) {
       const ver = row.agent_version || '-'
       const badge = renderUpgradeBadge(row)
@@ -278,7 +281,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '模式 / 进程',
     key: 'core_mode',
-    width: 108,
+    width: 104,
     render(row) {
       const merged = row.core_mode === 'merged'
       const procs = row.sys?.core_procs
@@ -295,13 +298,13 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '规则',
     key: 'rule_count',
-    width: 46,
+    width: 54,
     render: (row) => h('span', { class: 'mono' }, row.rule_count),
   },
   {
     title: '累计流量',
     key: 'traffic',
-    width: 102,
+    width: 100,
     render(row) {
       return h('div', { class: 'mono', style: 'font-size: 11.5px; line-height: 1.45; white-space: nowrap' }, [
         h('div', `↑ ${formatBytes(row.traffic_up)}`),
@@ -312,7 +315,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '最后在线',
     key: 'last_seen',
-    width: 72,
+    width: 96,
     render(row) {
       if (!row.last_seen) return '-'
       return h(
@@ -328,12 +331,12 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 196,
+    width: hasAnyUpgradeAction.value ? 240 : 204,
     fixed: isMobile.value ? undefined : 'right',
     render(row) {
       const isBusy = ['pending', 'downloading', 'installing'].includes(row.upgrade?.state || '')
       const canUpgrade = row.online && (row.upgrade_available || row.upgrade?.state === 'failed')
-      return h(NSpace, { size: 1, wrap: false }, () => [
+      return h(NSpace, { size: 2, wrap: false }, () => [
         canUpgrade
           ? h(
               NButton,
@@ -352,11 +355,19 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
         h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openInstall(row) }, () => '安装'),
         h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openEdit(row) }, () => '编辑'),
         h(NButton, { size: 'tiny', quaternary: true, type: 'warning', style: 'padding: 0 4px', onClick: () => confirmResetToken(row) }, () => '重置'),
-        h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 4px', onClick: () => confirmDelete(row) }, () => '删'),
+        h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 4px', onClick: () => confirmDelete(row) }, () => '删除'),
       ])
     },
   },
 ])
+
+const tableScrollX = computed(() =>
+  columns.value.reduce((sum, col) => {
+    const c = col as { width?: number; minWidth?: number }
+    const w = Number(c.width ?? c.minWidth ?? 100)
+    return sum + (Number.isFinite(w) ? w : 100)
+  }, 0),
+)
 </script>
 
 <template>
@@ -400,11 +411,13 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
 
   <n-card v-if="!isMobile" size="small" class="fg-card">
     <n-data-table
+      class="nodes-table"
       :columns="columns"
       :data="nodes"
       :loading="loading"
       :row-key="(row: NodeItem) => row.id"
-      :scroll-x="1050"
+      :scroll-x="tableScrollX"
+      table-layout="fixed"
       size="small"
     />
   </n-card>
@@ -436,7 +449,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
         <div v-if="row.remark" class="mc-remark">{{ row.remark }}</div>
 
         <div class="mc-grid mono">
-          <div><span class="mc-k">IP</span><IpDetails :ip="row.ip" :geo="row.ip_geo" /></div>
+          <div><span class="mc-k">IP</span><NodeIpCell :node="row" trigger="click" /></div>
           <div><span class="mc-k">版本</span><span>{{ row.agent_version || '-' }}</span></div>
           <div>
             <span class="mc-k">CPU/内存</span>
@@ -482,10 +495,18 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
     :target-version="sysInfo?.agent_version"
     @upgraded="handleUpgraded"
   />
-  <GeoAttribution />
 </template>
 
 <style scoped>
+.nodes-table :deep(.n-data-table-th) {
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+
+.nodes-table :deep(.n-data-table-td) {
+  padding: 8px 10px;
+}
+
 .mobile-list {
   display: flex;
   flex-direction: column;
@@ -540,12 +561,15 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
 .mc-grid > div {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .mc-k {
   color: var(--fg-text-3);
   font-family: inherit;
+  flex-shrink: 0;
 }
 
 .mc-actions {

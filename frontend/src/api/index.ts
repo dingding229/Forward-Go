@@ -9,6 +9,8 @@ import type {
   ChangePasswordRequest,
   ChangelogEntry,
   ConnLogsResponse,
+  IpDataSettings,
+  IpDataSettingsUpdate,
   LoginRequest,
   LoginResponse,
   MeResponse,
@@ -28,6 +30,7 @@ import type {
   StatsOverview,
   SystemInfo,
   SystemLogItem,
+  SystemUpdateStatus,
   TopIpItem,
   TopRuleItem,
   TrafficPoint,
@@ -192,6 +195,26 @@ export const systemApi = {
     const q = qs.toString()
     return request<ChangelogEntry[]>(`/system/changelog${q ? `?${q}` : ''}`, { signal })
   },
+  updateStatus() {
+    return request<SystemUpdateStatus>('/system/update')
+  },
+  saveUpdateSettings(autoCheck: boolean) {
+    return request<SystemUpdateStatus>('/system/update', {
+      method: 'PUT',
+      body: { auto_check: autoCheck },
+    })
+  },
+  checkUpdate() {
+    return request<SystemUpdateStatus>('/system/update/check', {
+      method: 'POST',
+    })
+  },
+  applyUpdate(version: string) {
+    return request<{ started?: boolean }>('/system/update/apply', {
+      method: 'POST',
+      body: { version },
+    })
+  },
 }
 
 export const settingsApi = {
@@ -206,6 +229,15 @@ export const settingsApi = {
   },
   saveRetention(settings: RetentionSettings) {
     return request<RetentionSettings>('/settings/retention', { method: 'PUT', body: settings })
+  },
+  ipdata() {
+    return request<IpDataSettings>('/settings/ipdata')
+  },
+  saveIpdata(settings: IpDataSettingsUpdate) {
+    return request<IpDataSettings>('/settings/ipdata', { method: 'PUT', body: settings })
+  },
+  triggerIpdataUpdate() {
+    return request<{ started: boolean }>('/settings/ipdata/update', { method: 'POST' })
   },
 }
 

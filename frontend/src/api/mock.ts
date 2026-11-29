@@ -6,6 +6,8 @@ import type {
   ChangelogEntry,
   ConnLogItem,
   CoreMode,
+  IpDataSettings,
+  IpDataSettingsUpdate,
   NodeItem,
   NodeLogLine,
   PanelSettings,
@@ -14,6 +16,7 @@ import type {
   RuleHealthPoint,
   RuleItem,
   SystemLogItem,
+  SystemUpdateStatus,
   TopIpItem,
   TrafficPoint,
   TrafficRange,
@@ -27,6 +30,49 @@ let isInitialized = true
 
 let mockPanel: PanelSettings = { panel_url: 'http://panel.example.test:18888', trusted_proxies: '', detected_proxies: ['127.0.0.1', '::1', '172.31.0.1'], cloudflare_proxy: true }
 let mockRetention: RetentionSettings = { audit_log_days: 90, conn_log_days: 7, traffic_history_days: 90 }
+let mockIpData: IpDataSettings = {
+  auto_update: true,
+  interval_days: 30,
+  updating: false,
+  last_check_at: now() - 3600 * 6,
+  last_error: '',
+  sources: [
+    {
+      key: 'ip2region',
+      name: 'ip2region',
+      license: 'Apache-2.0',
+      url: 'https://github.com/lionsoul2014/ip2region',
+      version: '2026-11-01',
+      updated_at: now() - 86400 * 5,
+      size: 11_000_000,
+      origin: 'image',
+    },
+    {
+      key: 'dbip_asn',
+      name: 'IP to ASN Lite by DB-IP',
+      license: 'CC BY 4.0',
+      url: 'https://db-ip.com/',
+      version: '2026-11',
+      updated_at: now() - 86400 * 2,
+      size: 8_000_000,
+      origin: 'downloaded',
+    },
+  ],
+}
+let mockSystemUpdate: SystemUpdateStatus = {
+  current: '2.3.3',
+  latest: '2.4.0',
+  available: true,
+  published_at: now() - 3600 * 18,
+  notes: '### 新功能\n- 面板支持在线签名校验升级与升级前自动备份数据库\n- 离线 IP 数据支持定时与手动在线更新\n- 节点支持双栈 IPv4/IPv6 与归属地悬停展示\n\n### 修复\n- 优化规则表节点列宽度与窄屏体验',
+  release_url: 'https://github.com/dingding229/Forward-Go/releases/tag/v2.4.0',
+  checked_at: now() - 600,
+  auto_check: true,
+  state: 'idle',
+  progress: 0,
+  error: '',
+  running_from: 'image',
+}
 
 const mockAutoBackup: AutoBackupStatus = {
   config: { enabled: true, frequency: 'daily', interval_hours: 24, daily_time: '03:00', retention: 7, include_traffic: true },
@@ -45,6 +91,10 @@ const mockNodes: NodeItem[] = [
     core_version: '2.9.6',
     core_mode: 'per_rule',
     ip: '45.120.11.22',
+    ipv4: '45.120.11.22',
+    ipv6: '2400:8902::f03c:93ff:fe11:2233',
+    ipv4_geo: { region: '中国 香港', asn: 4809, as_name: 'China Telecom Next Carrying Network' },
+    ipv6_geo: { region: '中国 香港', asn: 4809, as_name: 'China Telecom Next Carrying Network' },
     sys: { cpu: 12.4, mem_used: 1_800_000_000, mem_total: 4_294_967_296, uptime: 864200, load1: 0.14, core_procs: 2, core_rss: 18_400_000 },
     rule_count: 2,
     traffic_up: 18_420_000_000,
@@ -65,6 +115,9 @@ const mockNodes: NodeItem[] = [
     core_version: '2.9.6',
     core_mode: 'merged',
     ip: '103.88.45.19',
+    ipv4: '103.88.45.19',
+    ipv6: '',
+    ipv4_geo: { region: '日本 东京', asn: 20473, as_name: 'The Constant Company, LLC' },
     sys: { cpu: 6.8, mem_used: 730_000_000, mem_total: 2_147_483_648, uptime: 520000, load1: 0.08, core_procs: 1, core_rss: 9_600_000 },
     rule_count: 1,
     traffic_up: 9_120_000_000,
@@ -84,7 +137,10 @@ const mockNodes: NodeItem[] = [
     agent_version: '1.9.4',
     core_version: '2.9.6',
     core_mode: 'per_rule',
-    ip: '128.199.74.88',
+    ip: '2602:f732:2:1c::a',
+    ipv4: '',
+    ipv6: '2602:f732:2:1c::a',
+    ipv6_geo: { region: '新加坡', asn: 136907, as_name: 'HUAWEI INTERNATIONAL PTE. LTD.' },
     sys: { cpu: 18.2, mem_used: 1_550_000_000, mem_total: 2_147_483_648, uptime: 310000, load1: 0.42, core_procs: 1, core_rss: 11_200_000 },
     rule_count: 108,
     traffic_up: 4_120_000_000,
@@ -351,6 +407,47 @@ export async function mockRequest<T>(path: string, options: RequestOptions = {})
   if (pathname === '/settings/retention' && method === 'PUT') {
     mockRetention = { ...options.body as RetentionSettings }
     return { ...mockRetention } as T
+  }
+  if (pathname === '/settings/ipdata' && method === 'GET') return structuredClone(mockIpData) as T
+  if (pathname === '/settings/ipdata' && method === 'PUT') {
+    const body = options.body as IpDataSettingsUpdate
+    mockIpData.auto_update = Boolean(body.auto_update)
+    mockIpData.interval_days = body.interval_days === 7 ? 7 : 30
+    return structuredClone(mockIpData) as T
+  }
+  if (pathname === '/settings/ipdata/update' && method === 'POST') {
+    if (mockIpData.updating) throw new ApiError('离线 IP 数据正在更新中', 409)
+    mockIpData.updating = true
+    mockIpData.last_error = ''
+    setTimeout(() => {
+      mockIpData.updating = false
+      mockIpData.last_check_at = now()
+      mockIpData.sources = mockIpData.sources.map((s) => ({ ...s, updated_at: now(), origin: 'downloaded' }))
+    }, 1200)
+    return { started: true } as T
+  }
+  if (pathname === '/system/update' && method === 'GET') return { ...mockSystemUpdate } as T
+  if (pathname === '/system/update' && method === 'PUT') {
+    const body = options.body as { auto_check: boolean }
+    mockSystemUpdate.auto_check = Boolean(body.auto_check)
+    return { ...mockSystemUpdate } as T
+  }
+  if (pathname === '/system/update/check' && method === 'POST') {
+    mockSystemUpdate.checked_at = now()
+    return { ...mockSystemUpdate } as T
+  }
+  if (pathname === '/system/update/apply' && method === 'POST') {
+    mockSystemUpdate.state = 'downloading'
+    mockSystemUpdate.progress = 35
+    mockSystemUpdate.error = ''
+    setTimeout(() => {
+      mockSystemUpdate.state = 'verifying'
+      mockSystemUpdate.progress = 100
+    }, 1200)
+    setTimeout(() => {
+      mockSystemUpdate.state = 'restarting'
+    }, 2400)
+    return { started: true } as T
   }
   if (pathname === '/backup/auto' && method === 'GET') return structuredClone(mockAutoBackup) as T
   if (pathname === '/backup/auto' && method === 'PUT') {

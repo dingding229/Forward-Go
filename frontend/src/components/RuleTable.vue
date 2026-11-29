@@ -148,7 +148,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '名称',
       key: 'name',
-      minWidth: 316,
+      minWidth: 232,
       render(row) {
         return h('div', { style: 'display:flex;align-items:center;gap:5px;min-width:0' }, [
           h(
@@ -186,7 +186,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     cols.push({
       title: '节点',
       key: 'node_id',
-      width: 68,
+      width: 152,
       render(row) {
         const name = nodeNameMap.value.get(row.node_id) || `#${row.node_id}`
         return h(

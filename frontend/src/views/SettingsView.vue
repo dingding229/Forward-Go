@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GeoAttribution from '@/components/GeoAttribution.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDialog, useMessage, type FormInst, type FormRules } from 'naive-ui'
@@ -10,6 +9,8 @@ import type { SystemInfo } from '@/types/api'
 import SvgIcon from '@/components/SvgIcon.vue'
 import AutoBackupCard from '@/components/AutoBackupCard.vue'
 import RuntimeSettingsCard from '@/components/RuntimeSettingsCard.vue'
+import SystemUpdateCard from '@/components/SystemUpdateCard.vue'
+import IpDataCard from '@/components/IpDataCard.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -222,7 +223,6 @@ function confirmImport() {
         </dl>
         <n-empty v-else-if="!sysLoading" description="暂无系统信息" size="small" />
       </n-spin>
-      <GeoAttribution />
       <div v-if="sysInfo" class="card-actions">
         <n-button secondary type="primary" @click="handleCopyUrl">
           <template #icon><SvgIcon name="copy" :size="14" /></template>
@@ -250,6 +250,9 @@ function confirmImport() {
         </div>
       </n-form>
     </n-card>
+
+    <SystemUpdateCard @updated="loadSystemInfo" />
+    <IpDataCard />
 
     <RuntimeSettingsCard kind="panel" @panel-saved="loadSystemInfo" />
     <RuntimeSettingsCard kind="retention" />

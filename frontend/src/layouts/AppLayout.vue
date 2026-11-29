@@ -151,7 +151,23 @@ function handleLogout() {
 
         <div v-if="!collapsed && sysInfo" class="sider-foot">
           <div class="foot-title">集群版本</div>
-          <div class="foot-row"><span>panel</span><span class="mono">{{ sysInfo.version }}</span></div>
+          <div class="foot-row">
+            <span>panel</span>
+            <span class="foot-ver-wrap">
+              <span class="mono">{{ sysInfo.version }}</span>
+              <n-tag
+                v-if="sysInfo.update_available"
+                size="tiny"
+                type="warning"
+                :bordered="false"
+                round
+                style="cursor: pointer"
+                @click="router.push('/settings')"
+              >
+                可升级
+              </n-tag>
+            </span>
+          </div>
           <div class="foot-row"><span>fwd-agent</span><span class="mono">{{ sysInfo.agent_version || '-' }}</span></div>
           <div class="foot-row"><span>fwd-core</span><span class="mono">{{ sysInfo.core_version || '-' }}</span></div>
         </div>
@@ -278,9 +294,17 @@ function handleLogout() {
 .foot-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   color: var(--fg-text-3);
   font-size: 11.5px;
   line-height: 1.65;
+}
+
+.foot-ver-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .app-main-layout {

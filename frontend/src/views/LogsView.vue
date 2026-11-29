@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import GeoAttribution from '@/components/GeoAttribution.vue'
 import IpDetails from '@/components/IpDetails.vue'
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -753,7 +752,6 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
       </div>
     </div>
   </n-card>
-  <GeoAttribution />
 </template>
 
 <style scoped>
