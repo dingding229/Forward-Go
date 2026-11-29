@@ -166,7 +166,8 @@ c.commit()`;
 
       if (width === 1440 || width === 375) {
         await page.goto(host + '/settings');
-        await page.getByTestId('ip-data-settings').waitFor({ timeout: 15000 });
+        await page.getByText('离线 IP 数据').first().waitFor({ timeout: 15000 });
+        await page.getByText('IP to ASN Lite by DB-IP').first().waitFor({ timeout: 15000 });
         await delay(300);
         const setScroll = await page.evaluate(() => document.documentElement.scrollWidth);
         const setHasGeo = await page.evaluate(() => document.body.innerText.includes('IP to ASN Lite by DB-IP') && document.body.innerText.includes('ip2region'));
