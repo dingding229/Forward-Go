@@ -312,12 +312,11 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	}
 	h := &http.Server{Addr: listen, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
-	proxyErr := s.updateAutoProxies(readDefaultGateways)
-	if proxyErr != nil {
-		slog.Warn("无法识别默认网关，自动可信代理仅使用回环地址", "error", proxyErr)
-	}
+	routes := os.DirFS(proxyRouteDir)
+	var proxyWarnings routeWarningState
+	proxyWarnings.report(slog.Default(), s.updateAutoProxies(routes))
 	proxiesStopped := make(chan struct{})
-	go func() { defer close(proxiesStopped); s.refreshAutoProxies(ctx, proxyErr != nil) }()
+	go func() { defer close(proxiesStopped); s.refreshAutoProxies(ctx, routes, proxyWarnings) }()
 	s.autoBackup = newAutoBackup(ctx, data, time.Now())
 	backupStopped := make(chan struct{})
 	go func() { defer close(backupStopped); s.scheduleAutoBackups() }()

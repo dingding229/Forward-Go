@@ -301,7 +301,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 ## 11. 系统设置
 
 - `GET /api/settings/panel` → `{"panel_url":"https://panel.example.com","trusted_proxies":"","detected_proxies":["127.0.0.1","::1","172.31.0.1"]}`。`PUT` 同路径，提交 `panel_url`、`trusted_proxies`，成功返回同样的结构；保存立即生效。地址必须为 HTTP(S) 绝对 URL，不含账号、查询参数或片段，可包含反向代理子路径。
-- `trusted_proxies` 是额外可信代理，逗号分隔的 IP/CIDR，可留空；`detected_proxies` 是只读列表，列出回环代表地址和当前默认网关。实际信任 `127.0.0.0/8`、`::1`、自动检测出的网关单个地址与额外代理，不自动信任其它私网地址。网关在启动时和每 5 分钟重新读取；读取失败时自动列表回退为回环，显式配置不受影响。节点 IP 在每次 WebSocket `hello` 时按当前规则计算。
+- `trusted_proxies` 是额外可信代理，逗号分隔的 IP/CIDR，可留空；`detected_proxies` 是只读列表，列出回环代表地址和当前默认网关。实际信任 `127.0.0.0/8`、`::1`、自动检测出的网关单个地址与额外代理，不自动信任其它私网地址。网关在启动时和每 5 分钟重新读取；IPv4 与 IPv6 路由表独立读取，失败的地址族不使用旧网关，另一地址族仍生效。IPv6 路由表不存在视为未启用 IPv6，不告警。回环和显式配置不受读取失败影响。节点 IP 在每次 WebSocket `hello` 时按当前规则计算。
 - `GET /api/settings/retention` → `{"audit_log_days":90,"conn_log_days":7,"traffic_history_days":90}`。`PUT` 同路径，提交全部三个字段，成功返回当前值。范围依次为 7–3650、1–90、7–3650 天（每一天按 24 小时计）。查询立即按对应留存范围过滤，曲线仍保持既有时间桶、范围外无数据；下次维护清理超期记录。累计流量和目标健康历史不受此设置影响。
 - 均需管理员登录，格式或字段不合法返回 `400 {"error":"中文错误"}`。成功的设置变更写审计（`settings.panel`、`settings.retention`、`backup.auto.update`），记录校验后的 `before` / `after` 值。
 - 数据库缺少设置时才从 Compose 环境变量或默认值初始化。之后以数据库为准，包括显式保存的空额外可信代理列表。`LISTEN` 和 `DATA_DIR` 是进程启动参数，不由 API 管理。

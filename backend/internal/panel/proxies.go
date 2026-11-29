@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,11 +37,26 @@ func (s *server) detectedProxies() []string {
 	return loopbackProxyDisplay
 }
 
-func (s *server) updateAutoProxies(read func() ([]netip.Addr, error)) error {
-	gateways, err := read()
-	if err != nil {
-		gateways = nil // a failed refresh must not leave stale addresses trusted
+const proxyRouteDir = "/proc/net"
+
+var proxyRouteTables = [...]struct {
+	name string
+	v6   bool
+}{{"route", false}, {"ipv6_route", true}}
+
+type routeReadErrors [len(proxyRouteTables)]error
+type routeWarningState [len(proxyRouteTables)]bool
+
+func (w *routeWarningState) report(logger *slog.Logger, failures routeReadErrors) {
+	for i, err := range failures {
+		if err != nil && !w[i] {
+			logger.Warn("无法读取该路由表的默认网关", "table", proxyRouteDir+"/"+proxyRouteTables[i].name, "error", err)
+		}
+		w[i] = err != nil
 	}
+}
+
+func (s *server) publishAutoProxies(gateways []netip.Addr) {
 	display := slices.Clone(loopbackProxyDisplay)
 	var selected []netip.Addr
 	for _, addr := range gateways {
@@ -51,10 +67,17 @@ func (s *server) updateAutoProxies(read func() ([]netip.Addr, error)) error {
 		display = append(display, addr.String())
 	}
 	s.autoProxies.Store(&autoProxySnapshot{gateways: selected, display: display})
-	return err
 }
 
-func (s *server) refreshAutoProxies(ctx context.Context, failed bool) {
+func (s *server) updateAutoProxies(routes fs.FS) routeReadErrors {
+	gateways, failures := readDefaultGateways(routes)
+	// Replace the whole snapshot using only the families that were read
+	// successfully. Never carry a failed family's stale gateways forward.
+	s.publishAutoProxies(gateways)
+	return failures
+}
+
+func (s *server) refreshAutoProxies(ctx context.Context, routes fs.FS, warnings routeWarningState) {
 	ticker := time.NewTicker(proxyRefreshInterval)
 	defer ticker.Stop()
 	for {
@@ -62,33 +85,32 @@ func (s *server) refreshAutoProxies(ctx context.Context, failed bool) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			err := s.updateAutoProxies(readDefaultGateways)
-			if err != nil && !failed {
-				slog.Warn("无法识别默认网关，自动可信代理仅使用回环地址", "error", err)
-			}
-			failed = err != nil
+			warnings.report(slog.Default(), s.updateAutoProxies(routes))
 		}
 	}
 }
 
-func readDefaultGateways() ([]netip.Addr, error) {
+func readDefaultGateways(routes fs.FS) ([]netip.Addr, routeReadErrors) {
 	var out []netip.Addr
-	for _, route := range []struct {
-		path string
-		v6   bool
-	}{{"/proc/net/route", false}, {"/proc/net/ipv6_route", true}} {
-		f, err := os.Open(route.path)
+	var failures routeReadErrors
+	for i, route := range proxyRouteTables {
+		f, err := routes.Open(route.name)
 		if err != nil {
-			return nil, err
+			// A kernel with IPv6 disabled need not have this proc entry.
+			if !route.v6 || !errors.Is(err, fs.ErrNotExist) {
+				failures[i] = err
+			}
+			continue
 		}
 		next, err := parseDefaultGateways(f, route.v6)
 		f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", route.path, err)
+			failures[i] = err
+			continue
 		}
 		out = append(out, next...)
 	}
-	return out, nil
+	return out, failures
 }
 
 func parseDefaultGateways(r io.Reader, ipv6 bool) ([]netip.Addr, error) {

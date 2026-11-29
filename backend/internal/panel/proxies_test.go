@@ -1,14 +1,18 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestParseDefaultGatewaysV4(t *testing.T) {
@@ -59,11 +63,7 @@ func TestClientIPAutoAndExtraProxies(t *testing.T) {
 	cfg := *s.settings()
 	cfg.trusted, _ = proxyPrefixes("192.0.2.0/24")
 	s.liveSettings.Store(&cfg)
-	if err := s.updateAutoProxies(func() ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("172.31.0.1"), netip.MustParseAddr("fe80::1")}, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	s.publishAutoProxies([]netip.Addr{netip.MustParseAddr("172.31.0.1"), netip.MustParseAddr("fe80::1")})
 	for _, tc := range []struct {
 		name, peer string
 		xff, real  []string
@@ -105,13 +105,10 @@ func TestAutoProxiesRefreshAndFailure(t *testing.T) {
 	h := s.handler()
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("X-Forwarded-For", "198.51.100.3")
-	refresh := func(gateway string, readErr error) {
+	refresh := func(gateway string) {
 		t.Helper()
-		err := s.updateAutoProxies(func() ([]netip.Addr, error) {
-			return []netip.Addr{netip.MustParseAddr(gateway)}, readErr
-		})
-		if err != readErr {
-			t.Fatal(err)
+		if errs := s.updateAutoProxies(fstest.MapFS{"route": ipv4Route(gateway), "ipv6_route": ipv6Route()}); errs != (routeReadErrors{}) {
+			t.Fatal(errs)
 		}
 	}
 	check := func(peer, want string) {
@@ -121,19 +118,78 @@ func TestAutoProxiesRefreshAndFailure(t *testing.T) {
 			t.Fatalf("peer %s: client IP = %s, want %s", peer, got, want)
 		}
 	}
-	refresh("172.31.0.1", nil)
+	refresh("172.31.0.1")
 	check("172.31.0.1", "198.51.100.3")
-	refresh("172.31.0.2", nil)
+	refresh("172.31.0.2")
 	check("172.31.0.1", "172.31.0.1")
 	check("172.31.0.2", "198.51.100.3")
 	p := request(t, h, "GET", "/api/settings/panel", token, "", 200)
-	if !strings.Contains(p.Body.String(), `"detected_proxies":["127.0.0.1","::1","172.31.0.2"]`) {
+	if !strings.Contains(p.Body.String(), `"detected_proxies":["127.0.0.1","::1","172.31.0.2","fe80::1"]`) {
 		t.Fatalf("endpoint did not expose current snapshot: %s", p.Body.String())
 	}
-	refresh("172.31.0.2", errors.New("unreadable"))
+	// Lose the IPv6 table to a parse error, but retain the working IPv4 route.
+	errs := s.updateAutoProxies(fstest.MapFS{"route": ipv4Route("172.31.0.2"), "ipv6_route": {Data: []byte("bad route\n")}})
+	if errs[0] != nil || errs[1] == nil {
+		t.Fatalf("expected only IPv6 failure, got %v", errs)
+	}
+	check("172.31.0.2", "198.51.100.3")
+	check("[fe80::1]", "fe80::1")
+	// If the other family also goes away, no stale IPv4 gateway should remain.
+	errs = s.updateAutoProxies(fstest.MapFS{})
+	if !errors.Is(errs[0], fs.ErrNotExist) || errs[1] != nil {
+		t.Fatalf("expected only IPv4 failure, got %v", errs)
+	}
 	check("172.31.0.2", "172.31.0.2")
 	check("127.7.0.2", "198.51.100.3")
 	if !slices.Equal(s.detectedProxies(), loopbackProxyDisplay) {
 		t.Fatalf("expected only loopback in automatic list, got %v", s.detectedProxies())
+	}
+}
+
+func ipv4Route(gateway string) *fstest.MapFile {
+	ip := netip.MustParseAddr(gateway).As4()
+	return &fstest.MapFile{Data: fmt.Appendf(nil, "eth0 00000000 %08X 0003 0 0 0 00000000 0 0 0\n", binary.NativeEndian.Uint32(ip[:]))}
+}
+
+func ipv6Route() *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte("00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000000 00000000 00000000 00000003 eth0\n")}
+}
+
+func TestDefaultGatewayTablesAreIndependent(t *testing.T) {
+	v4 := ipv4Route("172.31.0.1")
+	v6 := ipv6Route()
+	broken := &fstest.MapFile{Data: []byte("malformed\n")}
+	for _, tc := range []struct {
+		name       string
+		routes     fstest.MapFS
+		want       string
+		bad4, bad6 bool
+	}{
+		{"IPv6 table absent", fstest.MapFS{"route": v4}, "172.31.0.1", false, false},
+		{"IPv6 table corrupt", fstest.MapFS{"route": v4, "ipv6_route": broken}, "172.31.0.1", false, true},
+		{"IPv4 table absent", fstest.MapFS{"ipv6_route": v6}, "fe80::1", true, false},
+		{"IPv4 table corrupt", fstest.MapFS{"route": broken, "ipv6_route": v6}, "fe80::1", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, errs := readDefaultGateways(tc.routes)
+			if !slices.Equal(got, []netip.Addr{netip.MustParseAddr(tc.want)}) || (errs[0] != nil) != tc.bad4 || (errs[1] != nil) != tc.bad6 {
+				t.Fatalf("gateways = %v, errors = %v; want %s, bad IPv4 = %v, bad IPv6 = %v", got, errs, tc.want, tc.bad4, tc.bad6)
+			}
+		})
+	}
+}
+
+func TestGatewayWarningsPerFamily(t *testing.T) {
+	var out bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&out, nil))
+	var warnings routeWarningState
+	err := errors.New("unreadable")
+	warnings.report(logger, routeReadErrors{nil, err})
+	warnings.report(logger, routeReadErrors{nil, err})
+	warnings.report(logger, routeReadErrors{err, err})
+	warnings.report(logger, routeReadErrors{err, nil})
+	warnings.report(logger, routeReadErrors{err, err}) // new IPv6 outage, continuous IPv4 outage
+	if log := out.String(); strings.Count(log, "table=/proc/net/route ") != 1 || strings.Count(log, "table=/proc/net/ipv6_route ") != 2 {
+		t.Fatalf("unexpected warnings: %s", log)
 	}
 }
