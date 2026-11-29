@@ -4,9 +4,11 @@
 
 ## 安装面板（3 步）
 
-1. 在已安装 Docker 和 Docker Compose 的 Linux 主机进入项目目录，执行 `mkdir -p -m 700 data && cp .env.example .env && chmod 600 .env`。在 `.env` 把 `PANEL_URL` 改为被控机能访问的面板地址。生产环境建议配置 HTTPS。
-2. 执行 `docker compose pull && docker compose up -d`。SQLite 数据保存在 `./data`；同一镜像内已包含 amd64 和 arm64 两套被控安装文件。
-3. 打开配置的面板地址（直连默认 `http://<主机地址>:18888`）并登录。首次部署执行 `docker compose logs panel` 查看一次性注册密钥；在注册页创建管理员。旧部署已注册的管理员可继续登录。
+1. 在已安装 Docker 和 Docker Compose 的 Linux 主机上下载 [docker-compose.yml](docker-compose.yml)，在文件的 `environment` 段将 `PANEL_URL` 改为被控机可访问的地址。生产环境建议使用 HTTPS。
+2. 在文件所在目录执行 `docker compose up -d`。SQLite 数据默认保存在 `./data`；镜像包含 amd64 和 arm64 两套被控安装文件。
+3. 打开配置的面板地址（直连默认 `http://<主机地址>:18888`）并登录。首次部署执行 `docker compose logs panel` 查看一次性注册密钥，在注册页创建管理员；已有管理员可继续登录。
+
+已有部署改用这个示例前，先备份 SQLite。把原面板配置移到 `environment` 段，保留原来的显式 `JWT_SECRET`，并将 `volumes` 的宿主机路径指向原有数据目录，不要换成空目录。若在文件中填写 `JWT_SECRET`，请在启动前执行 `chmod 600 docker-compose.yml`，且不要把含密钥的文件提交到仓库。 重建面板不会停止被控；如果规则的转发目标就是面板，该目标会在面板重启时短暂不可用。
 
 ## 安装、升级和卸载被控
 
@@ -32,21 +34,23 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --uninstall
 | 状态 | `/var/lib/fwd-agent` |
 | 文件描述符上限 | 服务和子进程的软、硬 `nofile` 限制均为 `1048576` |
 
-## 环境变量
+## Docker Compose 与被控配置
 
-| 模式 | 变量 | 默认值 / 含义 |
+面板应用设置在 `docker-compose.yml` 的 `environment` 段修改。镜像、宿主机端口和数据目录直接改同一文件的 `image`、`ports` 和 `volumes`；只供本机反代时可将端口映射写为 `"127.0.0.1:18888:18888"`。
+
+| 模式 | 配置项 | 默认值 / 含义 |
 |---|---|---|
 | 面板 | `LISTEN` | `:18888`，容器内监听地址；改端口时需同步修改 Compose 的容器端口 |
-| 面板 / Compose | `PANEL_PUBLISH` | `18888`，宿主机端口映射；可指定 `127.0.0.1:18888` 仅供本机反代 |
-| 面板 / Compose | `IMAGE` | `dingding229/forward-go:latest`，面板镜像名称 |
 | 两者 | `DATA_DIR` | 面板 `/var/lib/forward-go`，被控 `/var/lib/fwd-agent`；改面板路径时要调整卷挂载 |
-| 面板 | `JWT_SECRET` | 未设置时首次生成并存库；显式配置时请使用高熵随机字符串 |
-| 两者 | `PANEL_URL` | 面板未设置时按请求协议和 Host 推断；被控必填。HTTPS 反代时请显式配置 |
-| 面板 | `TRUSTED_PROXIES` | 默认不信任转发头；用逗号分隔可信代理 IP 和 CIDR |
-| 面板 / Compose | `FORWARD_GO_DATA` | 默认项目的 `data`；自定义时使用预先创建的绝对路径 |
-| 面板 | `TZ` | `Asia/Shanghai`，用于自然日统计 |
+| 面板 | `JWT_SECRET` | 默认不配置，首次启动随机生成并存库；手动指定时使用高熵随机字符串 |
+| 两者 | `PANEL_URL` | 部署时填写被控可访问的面板地址；被控使用安装命令写入的同一地址 |
+| 面板 | `TRUSTED_PROXIES` | 反代时填可信代理 IP 或 CIDR（逗号分隔）；留空不信任转发头，无法识别代理后的真实客户端 IP |
+| 面板 | `TZ` | `Asia/Shanghai`，用于日志时间和自然日统计 |
+| 面板 | `CHECK_UPDATE` | `"true"`，检查 GitHub 上是否有新版本 |
 | 被控 | `NODE_TOKEN` | 必填，对应节点的 32 字符令牌 |
 | 被控 | `CORE_BIN` | `/usr/local/bin/fwd-core`；只在手动运行时有必要覆盖 |
+
+被控的 systemd 配置仍使用 `/etc/fwd-agent/agent.env`，由安装脚本管理。
 
 ## 密码、备份和被控更新
 
@@ -55,7 +59,7 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --uninstall
 - 重复运行安装命令可升级旧版被控及其 systemd 配置。支持一键升级的被控可从面板更新；更新要求下载地址同源、SHA-256 匹配、新程序自检通过。只更新 agent 时，由 systemd 启动新版本并接管原转发进程与 nft 计数；在 60 秒内连续失败三次会回滚。内核文件哈希变动时才逐条重启转发进程，重启该规则时已有连接可能断开。
 - 只需无缝重启 agent 时使用 `systemctl kill -s USR2 fwd-agent`；也可显式加 `--kill-whom=main`。`systemctl restart fwd-agent` 与 `stop` 会停止转发进程并删除专用 nft 表，不是无缝操作。systemd 249 或更新版本支持无缝重启及完整的停止兜底。安装脚本在较旧版本（如 Debian 11 的 247）使用 `KillMode=mixed`，优先保证停止能清理进程；agent 更新或重启可能短暂中断。内核不支持 pidfd 时，agent 每秒检查 PID、启动时间和进程身份。
 
-面板默认在启动时、之后每 12 小时在后台查询 GitHub Releases；失败时不影响面板使用。若不希望面板发起外部版本查询，在 `.env` 设置 `CHECK_UPDATE=false` 后重建面板容器。被控更新仅使用当前面板内置的版本和更新日志，与此设置无关。版本日志从镜像中的 `CHANGELOG.md` 读取；范围查询不包含 `from`，包含 `to`。
+面板默认在启动时、之后每 12 小时在后台查询 GitHub Releases；失败时不影响面板使用。若不希望面板发起外部版本查询，在 `docker-compose.yml` 的 `environment` 段设置 `CHECK_UPDATE: "false"` 后执行 `docker compose up -d`。被控更新仅使用当前面板内置的版本和更新日志，与此设置无关。版本日志从镜像中的 `CHANGELOG.md` 读取；范围查询不包含 `from`，包含 `to`。
 
 ## 目标健康与合并运行
 

@@ -1,22 +1,20 @@
 name: forward-go
 services:
   panel:
-    image: ${IMAGE:-dingding229/forward-go:latest}
-    build:
-      context: .
-      args:
-        AGENT_VERSION: ${AGENT_VERSION:-0.2.3}
+    image: dingding229/forward-go:latest
     ports:
-      - "${PANEL_PUBLISH:-18888}:18888"
+      - "18888:18888"
     volumes:
-      - forward-go:/var/lib/forward-go
+      - ./data:/var/lib/forward-go
     restart: unless-stopped
-    env_file:
-      - .env
-volumes:
-  forward-go:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ${FORWARD_GO_DATA:-${PWD}/data}
+    environment:
+      # 必填：将示例地址改为被控节点可以访问的面板地址。
+      PANEL_URL: "http://panel.example.com:18888"
+      # 面板日志和自然日统计的时区，默认使用上海时区。
+      TZ: Asia/Shanghai
+      # 反向代理部署时填写可信代理的 IP 或 CIDR（逗号分隔）；留空不信任转发头，无法识别代理后的真实客户端 IP。
+      TRUSTED_PROXIES: ""
+      # 默认检查 GitHub 上是否有新版本；不希望面板发起检查时改为 "false"。
+      CHECK_UPDATE: "true"
+      # 默认留空，签发登录令牌的密钥会自动生成并保存在数据库里；自定义时请保护本文件（chmod 600）。
+      # JWT_SECRET: ""
