@@ -246,7 +246,7 @@ func (s *server) install(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	panel := s.publicURL(r)
+	panel := s.settings().PanelURL
 	command := "curl -fsSL " + shellValue(panel+"/agent/install.sh") + " | bash -s -- "
 	output(w, 200, struct {
 		Install   string   `json:"install"`

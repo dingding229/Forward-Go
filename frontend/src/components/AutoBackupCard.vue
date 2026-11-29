@@ -177,7 +177,7 @@ function confirmDelete(file: AutoBackupFile) {
 
 <template>
   <n-card size="small" title="自动备份" class="fg-card auto-backup" data-testid="auto-backup">
-    <p class="hint intro">定期备份节点、规则和所选流量记录。备份包含节点令牌，请妥善保管并另做异地备份。</p>
+    <p class="hint intro">定期备份节点、规则和所选流量记录。备份包含节点令牌，请妥善保管并另做异地备份。首次启动时可在 <code>docker-compose.yml</code> 预设，之后以这里的设置为准。</p>
     <n-alert v-if="failure" type="error" :show-icon="false" title="无法读取备份状态">{{ failure }}</n-alert>
     <n-form v-if="status" label-placement="top" :show-feedback="false" @submit.prevent="save">
       <div class="form-grid">

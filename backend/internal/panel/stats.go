@@ -82,12 +82,13 @@ type point struct {
 
 func (s *server) traffic(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	span, err := s.span(q.Get("range"), time.Now())
+	now := time.Now()
+	span, err := s.span(q.Get("range"), now)
 	if err != nil {
 		return err
 	}
 	query := `SELECT h.hour_ts,SUM(h.up),SUM(h.down) FROM traffic_hourly h JOIN rules r ON r.id=h.rule_id WHERE h.hour_ts>=? AND h.hour_ts<?`
-	args := []any{span.first.Unix(), span.at(span.count).Unix()}
+	args := []any{max(span.first.Unix(), now.Add(-days(s.settings().TrafficDays)).Unix()), span.at(span.count).Unix()}
 	for _, filter := range []struct{ key, col string }{{"node_id", "r.node_id"}, {"rule_id", "h.rule_id"}} {
 		if raw := q.Get(filter.key); raw != "" {
 			id, err := parseID(raw)
@@ -139,7 +140,8 @@ type rank struct {
 
 func (s *server) top(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	span, err := s.span(q.Get("range"), time.Now())
+	now := time.Now()
+	span, err := s.span(q.Get("range"), now)
 	if err != nil {
 		return err
 	}
@@ -152,7 +154,7 @@ func (s *server) top(w http.ResponseWriter, r *http.Request) error {
 	}
 	rows, err := s.db.Query(`SELECT r.id,r.name,n.name,SUM(h.up),SUM(h.down) FROM traffic_hourly h
 	 JOIN rules r ON r.id=h.rule_id JOIN nodes n ON n.id=r.node_id WHERE h.hour_ts>=? AND h.hour_ts<?
-	 GROUP BY r.id ORDER BY SUM(h.up)+SUM(h.down) DESC,r.id LIMIT ?`, span.first.Unix(), span.at(span.count).Unix(), limit)
+	 GROUP BY r.id ORDER BY SUM(h.up)+SUM(h.down) DESC,r.id LIMIT ?`, max(span.first.Unix(), now.Add(-days(s.settings().TrafficDays)).Unix()), span.at(span.count).Unix(), limit)
 	if err != nil {
 		return err
 	}

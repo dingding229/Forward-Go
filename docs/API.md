@@ -123,7 +123,7 @@ req `{"old_password":"...","new_password":"..."}` → `{"ok":true}`
 ## 系统
 ### GET /api/system/info
 → `{"version":"0.1.0","core_version":"2.9.6","agent_version":"0.2.0","panel_url":"http://x.x.x.x:18888"}`
-`panel_url` 来自环境变量 `PANEL_URL`（安装命令里给 agent 用），未设置时用请求的 Host 推断。
+`panel_url` 是数据库中当前生效的面板地址，用于生成安装命令。`PANEL_URL` 只用于首次初始化，无 Host 回退。
 
 ---
 
@@ -157,7 +157,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - 每条规则：`tcp dport <port> counter comment "r<id>-in"`、`udp dport ...`（按 protocol），output 链用 `sport`，comment `r<id>-out`。
 - 读取：`nft -j list table inet fwd_agent` 解析 counter bytes，与上一次读数做差得到增量；规则集变化重建表前先读一次计数，避免丢失。
 - agent 退出时删除该表；启动时如果残留先删再建。
-- 面板端把增量累加进 `rules.traffic_up/down`，同时写 `traffic_hourly(rule_id, hour_ts, up, down)`（UPSERT 累加）。保留 hourly 90 天，定时清理。
+- 面板端把增量累加进 `rules.traffic_up/down`，同时写 `traffic_hourly(rule_id, hour_ts, up, down)`（UPSERT 累加）。默认保留 hourly 90 天（可在日志保留设置中修改），定时清理。
 
 ---
 
@@ -221,7 +221,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - 节点对象增加 `agent_version`（原 `version` 字段改名）、`upgrade`：`{"state":"idle|pending|downloading|installing|done|failed","msg":"","target":"版本","updated_at":0}`、`upgrade_available`（在线且面板内置 `agent_version` 按 SemVer 严格高于节点版本）。版本号是唯一的更新依据；即使只改 `fwd-core`，也必须发布更高的 `agent_version`。相同版本（包括仅改构建元数据）不会下发，也会被被控拒绝。内核哈希只用于校验文件及决定是否需要重启转发进程。
 - `POST /api/nodes/:id/upgrade` → Node；`POST /api/nodes/upgrade` req `{"ids":[...]}`（空数组 = 全部可升级在线节点）→ `{"queued":n}`。
 - WS 新消息：
-  - `upgrade` P→A `{"version","agent_sha256","core_sha256","arch_urls":{"amd64":{...},"arm64":{...}}}`：下载地址为面板 `/agent/download/...`（agent 只接受与其 `PANEL_URL` 同源的地址）。
+  - `upgrade` P→A `{"version","agent_sha256","core_sha256","arch_urls":{"amd64":{...},"arm64":{...}}}`：下载地址为面板 `/agent/download/...`（使用相对路径；agent 解析为其已安装 `PANEL_URL` 的同源地址。改面板设置不改变已装节点的地址，只要原地址仍可访问就不影响一键更新）。
   - `upgrade_status` A→P `{"state","msg"}`。
 - agent 流程：下载到 `/var/lib/fwd-agent/update/` → 校验 sha256 → 新二进制执行 `--selftest`（打印版本并退出 0）→ 原子替换（rename，保留 `.bak`）→ 上报 `installing` → 退出，由 systemd `Restart=always` 拉起新版本 → 新版本连上后 hello 中版本一致，面板置 `done`。新版本启动 60 秒内若连续崩溃 3 次，systemd `ExecStartPre` 检测到 `.bak` 与失败标记则回滚（实现方式由开发决定，必须可测）。
 - 只更新 agent 且 `fwd-core` 文件不变时，重启或回滚会接管运行中的转发进程和计数。`fwd-core` 文件哈希变化时，按规则逐个重启转发进程。
@@ -241,8 +241,8 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 前端新增「日志」菜单，四个 Tab。所有日志接口需要登录。
 
 ### 6.1 操作审计日志
-- 表 `audit_logs(id, ts, ip, username, action, target_type, target_id, detail, success)`，保留 90 天，定时清理。
-- 记录：登录成功/失败、注册、忘记密码请求、重置密码、改密码、CLI 重置、节点增删改/重置 token、规则增删改/启停/清零、备份导出/导入、自动备份配置/运行（手动与定时）/下载/删除、被控更新（发起与结果）、日志清理。`detail` 为简短中文描述，**绝不包含密码、token、密钥、重置码**。
+- 表 `audit_logs(id, ts, ip, username, action, target_type, target_id, detail, success)`，默认保留 90 天（可配置），定时清理。
+- 记录：登录成功/失败、注册、忘记密码请求、重置密码、改密码、CLI 重置、节点增删改/重置 token、规则增删改/启停/清零、备份导出/导入、自动备份配置/运行（手动与定时）/下载/删除、面板设置和日志保留设置、被控更新（发起与结果）、日志清理。`detail` 为简短中文描述，**绝不包含密码、token、密钥、重置码**。
 - `GET /api/logs/audit?page=1&size=50&action=&ip=&from=&to=` → `{"total":n,"items":[...]}`，按时间倒序。
 
 ### 6.2 面板系统日志
@@ -258,7 +258,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 ### 6.4 规则连接日志
 - 规则新增字段 `conn_log`（bool，默认 false），在规则表单中开关；开启后记录该规则每个新连接：`{ts, rule_id, proto, src_ip, src_port}`。
 - 采集方式由开发确定并在报告说明理由（候选：开启内核 info 级日志解析其连接日志行；或 nftables `ct state new` + 规则计数/日志；或 conntrack 事件）。要求：不影响转发性能，agent 单节点每秒最多上报 200 条，超出部分计数为 `dropped`。
-- agent 随 `report` 批量上报 `conns:[...]` 与本批次 `conns_dropped`；节点对象的 `conns_dropped` 是经过去重后的累计值。面板写表 `conn_logs`，保留 7 天、每条规则最多保留最近 10 万条。
+- agent 随 `report` 批量上报 `conns:[...]` 与本批次 `conns_dropped`；节点对象的 `conns_dropped` 是经过去重后的累计值。面板写表 `conn_logs`，默认保留 7 天（可配置），每条规则最多保留最近 10 万条。
 - `GET /api/logs/connections?node_id=&rule_id=&ip=&from=&to=&page=1&size=100` → `{"total","items":[{"ts","rule_id","rule_name","node_name","proto","src_ip","src_port"}]}`。
 - 前端提供按来源 IP 聚合视图：`GET /api/logs/connections/top-ips?rule_id=&range=24h` → `[{"ip","count","last_seen"}]`。
 
@@ -297,3 +297,10 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - `GET /api/system/info` → `{"version","agent_version","core_version","panel_url","latest_version?","update_available"}`。
 - `GET /api/system/changelog?from=<版本>&to=<版本>` → `[{"version","date","sections":{"新功能":[...]}}]`。语义化版本范围左开右闭，两端可选。
 - 面板默认后台查询公开发布，可用 `CHECK_UPDATE=false` 关闭；失败不影响其他接口。
+
+## 11. 系统设置
+
+- `GET /api/settings/panel` → `{"panel_url":"https://panel.example.com","trusted_proxies":""}`。`PUT` 同路径，提交全部两个字段，成功返回当前值；生效即时。地址必须为 HTTP(S) 绝对 URL，不含账号、查询参数或片段，可包含反向代理子路径。可信代理为逗号分隔的 IP/CIDR，可留空；只有可信来源的转发头才会用于判断访问者地址。
+- `GET /api/settings/retention` → `{"audit_log_days":90,"conn_log_days":7,"traffic_history_days":90}`。`PUT` 同路径，提交全部三个字段，成功返回当前值。范围依次为 7–3650、1–90、7–3650 天（每一天按 24 小时计）。查询立即按对应留存范围过滤，曲线仍保持既有时间桶、范围外无数据；下次维护清理超期记录。累计流量和目标健康历史不受此设置影响。
+- 均需管理员登录，格式或字段不合法返回 `400 {"error":"中文错误"}`。成功的设置变更写审计（`settings.panel`、`settings.retention`、`backup.auto.update`），记录校验后的 `before` / `after` 值。
+- 数据库缺少设置时才从 Compose 环境变量或默认值初始化。之后以数据库为准，包括显式保存的空可信代理列表。`LISTEN` 和 `DATA_DIR` 是进程启动参数，不由 API 管理。

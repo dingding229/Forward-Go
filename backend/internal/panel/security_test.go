@@ -32,7 +32,9 @@ func TestSecurityAndReset(t *testing.T) {
 	if ip := s.clientIP(req); ip != "10.0.0.1" {
 		t.Fatal(ip)
 	}
-	s.trusted, _ = proxyPrefixes("10.0.0.0/24")
+	cfg := *s.settings()
+	cfg.trusted, _ = proxyPrefixes("10.0.0.0/24")
+	s.liveSettings.Store(&cfg)
 	if ip := s.clientIP(req); ip != "192.0.2.3" {
 		t.Fatal(ip)
 	}

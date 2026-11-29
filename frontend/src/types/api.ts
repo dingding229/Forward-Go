@@ -281,3 +281,14 @@ export interface TopIpItem {
   count: number
   last_seen: number
 }
+
+export interface PanelSettings {
+  panel_url: string
+  trusted_proxies: string
+}
+
+export interface RetentionSettings {
+  audit_log_days: number
+  conn_log_days: number
+  traffic_history_days: number
+}

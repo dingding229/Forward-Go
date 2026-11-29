@@ -18,9 +18,12 @@ func DropPrivileges() error {
 	if os.Getuid() != 0 && os.Geteuid() != 0 {
 		return nil
 	}
-	dir := env("DATA_DIR", defaultDataDir)
+	dir, err := panelDataDir()
+	if err != nil {
+		return err
+	}
 	if err := migrateOwner(dir, panelID); err != nil {
-		return fmt.Errorf("迁移面板数据目录属主: %w", err)
+		return fmt.Errorf("迁移 DATA_DIR 数据目录属主: %w", err)
 	}
 	if err := syscall.Setgroups(nil); err != nil {
 		return fmt.Errorf("清除面板附加组: %w", err)

@@ -8,6 +8,7 @@ import { copyText } from '@/utils/format'
 import type { SystemInfo } from '@/types/api'
 import SvgIcon from '@/components/SvgIcon.vue'
 import AutoBackupCard from '@/components/AutoBackupCard.vue'
+import RuntimeSettingsCard from '@/components/RuntimeSettingsCard.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -340,6 +341,8 @@ function confirmImport() {
         </n-button>
       </n-card>
     </n-gi>
+    <n-gi><RuntimeSettingsCard kind="panel" @panel-saved="loadSystemInfo" /></n-gi>
+    <n-gi><RuntimeSettingsCard kind="retention" /></n-gi>
     <n-gi span="1 m:2">
       <AutoBackupCard />
     </n-gi>

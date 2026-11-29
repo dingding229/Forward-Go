@@ -100,7 +100,7 @@ func TestConnectionLogsAndRetention(t *testing.T) {
 	events := []proto.ConnEvent{{TS: now.Unix(), RuleID: 1, Proto: "tcp", SrcIP: "192.0.2.1", SrcPort: 123}, {TS: now.Unix(), RuleID: 2, Proto: "tcp", SrcIP: "192.0.2.2", SrcPort: 123}, {TS: now.Unix(), RuleID: 1, Proto: "udp", SrcIP: "192.0.2.3", SrcPort: 123}}
 	report := proto.Report{Conns: events, ConnsDropped: 46}
 	for i := 0; i < 2; i++ {
-		if err := applyReport(s.db, 1, "peer", 1, report, now, now.Unix()); err != nil {
+		if err := applyReport(s.db, 1, "peer", 1, report, now, now.Unix(), now.Add(-days(7)).Unix()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -139,7 +139,7 @@ func TestConnectionLogsAndRetention(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT COUNT(*) FROM conn_logs`).Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}
-	s.expireLogs(context.Background(), now.Add(8*24*time.Hour))
+	s.expireHistory(context.Background(), now.Add(8*24*time.Hour))
 	if err = s.db.QueryRow(`SELECT COUNT(*) FROM conn_logs`).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}

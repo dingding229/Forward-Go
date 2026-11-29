@@ -12,12 +12,12 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"forward-go/internal/logbuf"
@@ -28,26 +28,27 @@ const coreReleaseVersion = "2.9.6"
 const defaultDataDir = "/var/lib/forward-go"
 
 type server struct {
-	db                                      *sql.DB
-	version, agentVersion, secret, panelURL string
-	trusted                                 []netip.Prefix
-	authStateMu                             sync.Mutex // protects setup and reset state, not credential hashing
-	setupHash                               [32]byte
-	setupReady                              bool
-	code                                    resetCode
-	lastCode                                time.Time
-	distribution                            http.Handler
-	zone                                    *time.Location
-	mu                                      sync.Mutex // serializes agent ownership, rule changes and reports
-	peers                                   map[int64]*peer
-	authLimits                              authLimiter
-	forgotWindows                           map[string]logWindow
-	logMu                                   sync.Mutex
-	systemLog                               *logbuf.Ring[logbuf.Entry]
-	logWindows                              map[string]logWindow
-	changelog                               []changelogEntry
-	releaseInfo                             releaseCache
-	autoBackup                              *autoBackupRunner
+	db                            *sql.DB
+	version, agentVersion, secret string
+	settingsMu                    sync.Mutex // serializes settings persistence and live publication
+	liveSettings                  atomic.Pointer[runtimeSettings]
+	authStateMu                   sync.Mutex // protects setup and reset state, not credential hashing
+	setupHash                     [32]byte
+	setupReady                    bool
+	code                          resetCode
+	lastCode                      time.Time
+	distribution                  http.Handler
+	zone                          *time.Location
+	mu                            sync.Mutex // serializes agent ownership, rule changes and reports
+	peers                         map[int64]*peer
+	authLimits                    authLimiter
+	forgotWindows                 map[string]logWindow
+	logMu                         sync.Mutex
+	systemLog                     *logbuf.Ring[logbuf.Entry]
+	logWindows                    map[string]logWindow
+	changelog                     []changelogEntry
+	releaseInfo                   releaseCache
+	autoBackup                    *autoBackupRunner
 }
 
 type apiError struct {
@@ -98,15 +99,31 @@ func decodeError(err error, msg string) error {
 	return bad(msg)
 }
 func proxyPrefixes(s string) ([]netip.Prefix, error) {
+	invalid := bad("可信代理必须是合法的 IP 或 CIDR，多个地址用逗号分隔")
+	if len(s) > 4096 || strings.ContainsAny(s, "\r\n") {
+		return nil, invalid
+	}
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	var items []string
+	for _, entry := range strings.Split(s, ",") {
+		// Older deployments also accepted whitespace-delimited lists.
+		fields := strings.Fields(entry)
+		if len(fields) == 0 {
+			return nil, invalid
+		}
+		items = append(items, fields...)
+	}
 	var out []netip.Prefix
-	for _, item := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-		if ip, err := netip.ParseAddr(item); err == nil {
+	for _, item := range items {
+		if ip, err := netip.ParseAddr(item); err == nil && ip.Zone() == "" {
 			out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
 			continue
 		}
 		prefix, err := netip.ParsePrefix(item)
 		if err != nil {
-			return nil, fmt.Errorf("TRUSTED_PROXIES 配置无效")
+			return nil, invalid
 		}
 		out = append(out, prefix)
 	}
@@ -122,8 +139,9 @@ func (s *server) clientIP(r *http.Request) string {
 		return "unknown"
 	}
 	ip = ip.Unmap()
+	prefixes := s.settings().trusted
 	trusted := func(ip netip.Addr) bool {
-		for _, p := range s.trusted {
+		for _, p := range prefixes {
 			if p.Contains(ip) {
 				return true
 			}
@@ -165,17 +183,6 @@ func publicAuth(r *http.Request) bool {
 		return true
 	}
 	return false
-}
-
-func (s *server) publicURL(r *http.Request) string {
-	if s.panelURL != "" {
-		return s.panelURL
-	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return (&url.URL{Scheme: scheme, Host: r.Host}).String()
 }
 
 type endpoint func(http.ResponseWriter, *http.Request) error
@@ -245,6 +252,8 @@ func (s *server) handler() http.Handler {
 	register("/api/logs/connections", map[string]endpoint{"GET": s.connectionLogs, "DELETE": s.clearLogs("connections")})
 	register("/api/logs/connections/top-ips", map[string]endpoint{"GET": s.topConnectionIPs})
 	register("/api/nodes/{id}/logs", map[string]endpoint{"GET": s.nodeLogs})
+	register("/api/settings/panel", map[string]endpoint{"GET": s.getAddressSettings, "PUT": s.putAddressSettings})
+	register("/api/settings/retention", map[string]endpoint{"GET": s.getRetentionSettings, "PUT": s.putRetentionSettings})
 	register("/api/system/info", map[string]endpoint{"GET": s.systemInfo})
 	register("/api/system/changelog", map[string]endpoint{"GET": s.systemChangelog})
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { respondError(w, missing("接口不存在")) })
@@ -294,21 +303,27 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if err != nil {
 		return fmt.Errorf("TZ 无效: %w", err)
 	}
-	data := env("DATA_DIR", defaultDataDir)
-	db, err := openDB(data)
+	listen, err := listenAddress()
 	if err != nil {
 		return err
+	}
+	data, err := panelDataDir()
+	if err != nil {
+		return err
+	}
+	db, err := openDB(data)
+	if err != nil {
+		return fmt.Errorf("DATA_DIR 打开面板数据库失败: %w", err)
 	}
 	defer db.Close()
 	secret, err := jwtSecret(db)
 	if err != nil {
 		return err
 	}
-	trusted, err := proxyPrefixes(os.Getenv("TRUSTED_PROXIES"))
-	if err != nil {
+	s := &server{db: db, version: version, agentVersion: agentVersion, secret: secret, zone: zone, systemLog: store, peers: map[int64]*peer{}}
+	if err = s.loadSettings(ctx); err != nil {
 		return err
 	}
-	s := &server{db: db, version: version, agentVersion: agentVersion, secret: secret, panelURL: strings.TrimRight(env("PANEL_URL", ""), "/"), trusted: trusted, zone: zone, systemLog: store, peers: map[int64]*peer{}}
 	if s.changelog, err = loadChangelog(); err != nil {
 		slog.Warn("读取版本更新日志失败", "error", err)
 	}
@@ -330,7 +345,7 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if _, err = db.Exec(`UPDATE rules SET status='pending',status_msg=''`); err != nil {
 		return err
 	}
-	h := &http.Server{Addr: env("LISTEN", ":18888"), Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
+	h := &http.Server{Addr: listen, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	s.autoBackup = newAutoBackup(ctx, data, time.Now())
 	backupStopped := make(chan struct{})
@@ -355,12 +370,12 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	cancelRun()
 	<-backupStopped
 	s.autoBackup.wait()
+	<-shutdown
+	<-maintenance
 	if errors.Is(err, http.ErrServerClosed) {
-		<-shutdown
-		<-maintenance
 		return nil
 	}
-	return err
+	return fmt.Errorf("LISTEN 启动监听失败: %w", err)
 }
 
 func (s *server) maintain(ctx context.Context) {
@@ -368,11 +383,8 @@ func (s *server) maintain(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		now := time.Now()
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM traffic_hourly WHERE hour_ts < ?`, now.Add(-90*24*time.Hour).Unix()); err != nil && ctx.Err() == nil {
-			slog.Warn("清理历史流量失败", "error", err)
-		}
 		s.expireUpgrades(ctx, now)
-		s.expireLogs(ctx, now)
+		s.expireHistory(ctx, now)
 		s.authLimits.sweep(now)
 		s.authStateMu.Lock()
 		sweepWindows(s.forgotWindows, now)

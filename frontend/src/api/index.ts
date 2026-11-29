@@ -16,6 +16,8 @@ import type {
   NodeItem,
   NodeLogsResponse,
   NodePayload,
+  PanelSettings,
+  RetentionSettings,
   RegisterRequest,
   ResetPasswordRequest,
   RuleCreatePayload,
@@ -188,6 +190,21 @@ export const systemApi = {
     if (to) qs.set('to', to)
     const q = qs.toString()
     return request<ChangelogEntry[]>(`/system/changelog${q ? `?${q}` : ''}`, { signal })
+  },
+}
+
+export const settingsApi = {
+  panel() {
+    return request<PanelSettings>('/settings/panel')
+  },
+  savePanel(settings: PanelSettings) {
+    return request<PanelSettings>('/settings/panel', { method: 'PUT', body: settings })
+  },
+  retention() {
+    return request<RetentionSettings>('/settings/retention')
+  },
+  saveRetention(settings: RetentionSettings) {
+    return request<RetentionSettings>('/settings/retention', { method: 'PUT', body: settings })
   },
 }
 

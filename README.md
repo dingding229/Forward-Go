@@ -59,17 +59,22 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 
 ## 配置
 
-所有配置都写在 `docker-compose.yml` 的 `environment` 段，改完后执行 `docker compose up -d` 生效。
+面板地址、可信代理、自动备份和日志保留都可在 `docker-compose.yml` 的 `environment` 中预设。面板仅在数据库没有对应设置时读入初始值；**之后以后台「系统设置」为准**，页面保存立即生效，不需要重启，修改 Compose 也不会覆盖数据库。
 
 | 配置项 | 说明 |
 |---|---|
-| `PANEL_URL` | **必填**。被控节点用来连接面板的地址，例如 `https://panel.example.com` |
+| `PANEL_URL` | **首次必填**。被控节点可访问的 HTTP(S) 地址，例如 `https://panel.example.com`。页面改地址后，已装节点如需切换，应使用新地址重新运行安装命令；原地址仍可用时不影响一键更新 |
+| `TRUSTED_PROXIES` | 反向代理的 IP 或 CIDR（多个用逗号分隔），默认留空。只填写自己信任的代理，否则可能识别不到真实 IP，或允许伪造来源 IP |
+| `BACKUP_ENABLED` / `BACKUP_INCLUDE_TRAFFIC` | 自动备份开关 / 是否包含流量，默认均为 `true` |
+| `BACKUP_FREQUENCY` / `BACKUP_INTERVAL_HOURS` / `BACKUP_TIME` | 默认每天（`daily`）`03:00` 执行；选择 `interval` 时可设每 6、12 或 24 小时，间隔默认 24 |
+| `BACKUP_RETENTION` | 备份保留份数，1–30，默认 7 |
+| `AUDIT_LOG_DAYS` / `CONN_LOG_DAYS` / `TRAFFIC_HISTORY_DAYS` | 审计日志 7–3650 天（默认 90）、连接日志 1–90 天（默认 7）、流量历史 7–3650 天（默认 90） |
+| `LISTEN` / `DATA_DIR` | 容器内监听地址 / 数据目录，默认 `:18888` / `/var/lib/forward-go`。这是启动参数，不在页面配置；修改后同步调整 `ports` 的容器端口 / `volumes` 的容器路径 |
 | `TZ` | 时区，影响日志时间、每日统计和自动备份时间。默认 `Asia/Shanghai` |
-| `TRUSTED_PROXIES` | 使用反向代理时，填代理的 IP 或网段（多个用逗号分隔），否则面板识别不出访问者的真实 IP，登录限速会把所有人当成同一个来源。默认留空 |
-| `CHECK_UPDATE` | 是否检查 GitHub 上有没有新版本，默认 `"true"`；设为 `"false"` 后面板不再访问外网 |
+| `CHECK_UPDATE` | 是否检查 GitHub 上有没有新版本，默认 `"true"`；设为 `"false"` 从而关闭版本检查 |
 | `JWT_SECRET` | 登录凭证的签名密钥。默认不填，首次启动时自动生成并保存在数据库里；如果手动填写，请执行 `chmod 600 docker-compose.yml` |
 
-镜像、端口、数据目录直接修改同一文件里的 `image`、`ports` 和 `volumes`。数据默认保存在 `./data`。
+容器启动参数、镜像和挂载仍在 Compose 中配置，改完执行 `docker compose up -d`。宿主机数据默认保存在 `./data`。
 
 ### 使用 HTTPS（推荐）
 

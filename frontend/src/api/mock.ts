@@ -8,6 +8,8 @@ import type {
   CoreMode,
   NodeItem,
   NodeLogLine,
+  PanelSettings,
+  RetentionSettings,
   RuleHealthPoint,
   RuleItem,
   SystemLogItem,
@@ -21,6 +23,9 @@ const now = () => Math.floor(Date.now() / 1000)
 let nextNodeId = 5
 let nextRuleId = 5
 let isInitialized = true
+
+let mockPanel: PanelSettings = { panel_url: 'http://panel.example.test:18888', trusted_proxies: '' }
+let mockRetention: RetentionSettings = { audit_log_days: 90, conn_log_days: 7, traffic_history_days: 90 }
 
 const mockAutoBackup: AutoBackupStatus = {
   config: { enabled: true, frequency: 'daily', interval_hours: 24, daily_time: '03:00', retention: 7, include_traffic: true },
@@ -328,13 +333,23 @@ export async function mockRequest<T>(path: string, options: RequestOptions = {})
       version: '2.0.0-mock',
       agent_version: '2.0.0',
       core_version: '2.9.6',
-      panel_url: 'http://panel.example.test:18888',
+      panel_url: mockPanel.panel_url,
       latest_version: '2.1.0',
       update_available: true,
     } as T
   }
   if (pathname === '/system/changelog') {
     return mockChangelog as T
+  }
+  if (pathname === '/settings/panel' && method === 'GET') return { ...mockPanel } as T
+  if (pathname === '/settings/panel' && method === 'PUT') {
+    mockPanel = { ...options.body as PanelSettings }
+    return { ...mockPanel } as T
+  }
+  if (pathname === '/settings/retention' && method === 'GET') return { ...mockRetention } as T
+  if (pathname === '/settings/retention' && method === 'PUT') {
+    mockRetention = { ...options.body as RetentionSettings }
+    return { ...mockRetention } as T
   }
   if (pathname === '/backup/auto' && method === 'GET') return structuredClone(mockAutoBackup) as T
   if (pathname === '/backup/auto' && method === 'PUT') {
@@ -480,8 +495,8 @@ export async function mockRequest<T>(path: string, options: RequestOptions = {})
     }
     if (sub === 'install' && method === 'GET') {
       return {
-        install: `curl -fsSL http://panel.example.test:18888/agent/install.sh | bash -s -- --panel http://panel.example.test:18888 --token ${node.token}`,
-        uninstall: 'curl -fsSL http://panel.example.test:18888/agent/install.sh | bash -s -- --uninstall',
+        install: `curl -fsSL ${mockPanel.panel_url}/agent/install.sh | bash -s -- --panel ${mockPanel.panel_url} --token ${node.token}`,
+        uninstall: `curl -fsSL ${mockPanel.panel_url}/agent/install.sh | bash -s -- --uninstall`,
         arch: ['amd64', 'arm64'],
       } as T
     }

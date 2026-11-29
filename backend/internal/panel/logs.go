@@ -18,8 +18,6 @@ import (
 	"forward-go/internal/proto"
 )
 
-const auditAge = 90 * 24 * time.Hour
-const connectionsAge = 7 * 24 * time.Hour
 const connectionsPerRule = 100_000
 
 type auditSpec struct{ action, kind, detail string }
@@ -42,6 +40,8 @@ var auditRoutes = map[string]auditSpec{
 	"POST /api/rules/{id}/reset-traffic": {"rule.reset_traffic", "rule", "清零规则流量"},
 	"POST /api/backup/export":            {"backup.export", "backup", "导出备份"},
 	"POST /api/backup/import":            {"backup.import", "backup", "导入备份"},
+	"PUT /api/settings/panel":            {"settings.panel", "settings", "修改面板设置"},
+	"PUT /api/settings/retention":        {"settings.retention", "settings", "修改日志留存设置"},
 	"PUT /api/backup/auto":               {"backup.auto.update", "backup", "修改自动备份配置"},
 	"POST /api/backup/auto/download":     {"backup.auto.download", "backup", "下载自动备份"},
 	"DELETE /api/backup/auto/{name}":     {"backup.auto.delete", "backup", "删除自动备份"},
@@ -64,24 +64,44 @@ type auditRow struct {
 }
 type auditKey struct{}
 
+type auditEvent struct {
+	id      int64
+	changes []byte
+}
+
 func createdTarget(r *http.Request, id int64) {
-	if target, ok := r.Context().Value(auditKey{}).(*int64); ok {
-		*target = id
+	if event, ok := r.Context().Value(auditKey{}).(*auditEvent); ok {
+		event.id = id
 	}
 }
+
+// Only field-whitelisted, validated settings structs are passed by the three
+// settings mutation handlers. Failed or unrelated requests use a fixed label.
+func changedSettings[T addressSettings | retentionSettings | autoBackupConfig](r *http.Request, before, after T) {
+	if event, ok := r.Context().Value(auditKey{}).(*auditEvent); ok {
+		event.changes, _ = json.Marshal(struct {
+			Before T `json:"before"`
+			After  T `json:"after"`
+		}{before, after})
+	}
+}
+
 func writeAudit(db *sql.DB, a auditSpec, ip, name string, id int64, ok bool) {
 	writeAuditContext(context.Background(), db, a, ip, name, id, ok)
 }
 func writeAuditContext(ctx context.Context, db *sql.DB, a auditSpec, ip, name string, id int64, ok bool) {
+	insertAudit(ctx, db, a, ip, name, auditEvent{id: id}, ok)
+}
+func insertAudit(ctx context.Context, db *sql.DB, a auditSpec, ip, name string, event auditEvent, ok bool) {
 	target := ""
-	if id > 0 {
-		target = strconv.FormatInt(id, 10)
+	if event.id > 0 {
+		target = strconv.FormatInt(event.id, 10)
 	}
-	// No request body, error, resource name, payload, credential or caller text
-	// is allowed in detail. Even errors use only the fixed, reviewed catalogue.
 	detail := a.detail + "成功"
 	if !ok {
 		detail = a.detail + "失败"
+	} else if len(event.changes) != 0 {
+		detail += " " + string(event.changes)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO audit_logs(ts,ip,username,action,target_type,target_id,detail,success) VALUES(?,?,?,?,?,?,?,?)`, time.Now().Unix(), ip, name, a.action, a.kind, target, detail, ok); err != nil {
 		slog.Warn("写入审计日志失败")
@@ -89,14 +109,16 @@ func writeAuditContext(ctx context.Context, db *sql.DB, a auditSpec, ip, name st
 }
 func (s *server) audited(spec auditSpec, w http.ResponseWriter, r *http.Request, h endpoint) error {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	err := h(w, r.WithContext(context.WithValue(r.Context(), auditKey{}, &id)))
+	event := auditEvent{id: id}
+	ip := s.clientIP(r) // log the source as seen before a trusted-proxy change
+	err := h(w, r.WithContext(context.WithValue(r.Context(), auditKey{}, &event)))
 	name := ""
 	if err == nil || !publicAuth(r) {
 		if c, x := admin(s.db); x == nil {
 			name = c.name
 		}
 	}
-	writeAudit(s.db, spec, s.clientIP(r), name, id, err == nil)
+	insertAudit(context.Background(), s.db, spec, ip, name, event, err == nil)
 	return err
 }
 func (s *server) auditUpgrade(id int64, success bool) {
@@ -246,7 +268,7 @@ func (s *server) auditLogs(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	f := where{sql: " WHERE 1=1"}
-	if err = f.bounds(q, "ts", time.Now().Add(-auditAge).Unix()); err != nil {
+	if err = f.bounds(q, "ts", time.Now().Add(-days(s.settings().AuditDays)).Unix()); err != nil {
 		return err
 	}
 	if a := q.Get("action"); a != "" {
@@ -350,7 +372,7 @@ func (s *server) connectionLogs(w http.ResponseWriter, r *http.Request) error {
 	if err = connFilters(q, &f); err != nil {
 		return err
 	}
-	if err = f.bounds(q, "c.ts", time.Now().Add(-connectionsAge).Unix()); err != nil {
+	if err = f.bounds(q, "c.ts", time.Now().Add(-days(s.settings().ConnDays)).Unix()); err != nil {
 		return err
 	}
 	out, err := queryPage(r, s.db, "c.ts,c.rule_id,c.proto,c.src_ip,c.src_port,r.name,n.name", connFrom, " ORDER BY c.ts DESC,c.id DESC", f, n, off, func(row *sql.Rows) (c connItem, err error) {
@@ -369,7 +391,7 @@ func (s *server) topConnectionIPs(w http.ResponseWriter, r *http.Request) error 
 	switch q.Get("range") {
 	case "", "24h":
 	case "7d":
-		age = connectionsAge
+		age = min(days(7), days(s.settings().ConnDays))
 	default:
 		return bad("range 仅支持 24h 或 7d")
 	}
@@ -430,7 +452,7 @@ func (s *server) clearLogs(kind string) endpoint {
 	}
 }
 
-func storeConnections(tx *sql.Tx, node int64, report proto.Report, now time.Time) error {
+func storeConnections(tx *sql.Tx, node int64, report proto.Report, now time.Time, low int64) error {
 	if len(report.Conns) > proto.MaxConnBatch || report.ConnsDropped < 0 {
 		return errors.New("无效连接日志批次")
 	}
@@ -441,7 +463,7 @@ func storeConnections(tx *sql.Tx, node int64, report proto.Report, now time.Time
 		}
 		defer ins.Close()
 		touched := map[int64]bool{}
-		low, high := now.Add(-connectionsAge).Unix(), now.Add(5*time.Minute).Unix()
+		high := now.Add(5 * time.Minute).Unix()
 		for _, v := range report.Conns {
 			if v.TS < low || v.TS > high || v.RuleID < 1 || v.SrcPort == 0 || v.Proto != "tcp" && v.Proto != "udp" {
 				continue
@@ -478,16 +500,17 @@ func trimRuleConnections(tx *sql.Tx, id int64, limit int) error {
 	_, err := tx.Exec(`DELETE FROM conn_logs WHERE rule_id=? AND (ts,id)<(SELECT ts,id FROM conn_logs WHERE rule_id=? ORDER BY ts DESC,id DESC LIMIT 1 OFFSET ?)`, id, id, limit-1)
 	return err
 }
-func (s *server) expireLogs(ctx context.Context, now time.Time) {
+func (s *server) expireHistory(ctx context.Context, now time.Time) {
+	cfg := s.settings()
 	for _, job := range []struct {
 		sql string
 		age time.Duration
-	}{{`DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, auditAge}, {`DELETE FROM conn_logs WHERE id IN (SELECT id FROM conn_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, connectionsAge}, {`DELETE FROM health_history WHERE rowid IN (SELECT rowid FROM health_history WHERE bucket<? ORDER BY bucket LIMIT 10000)`, healthAge}} {
+	}{{`DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, days(cfg.AuditDays)}, {`DELETE FROM conn_logs WHERE id IN (SELECT id FROM conn_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, days(cfg.ConnDays)}, {`DELETE FROM health_history WHERE rowid IN (SELECT rowid FROM health_history WHERE bucket<? ORDER BY bucket LIMIT 10000)`, healthAge}, {`DELETE FROM traffic_hourly WHERE (rule_id,hour_ts) IN (SELECT rule_id,hour_ts FROM traffic_hourly WHERE hour_ts<? ORDER BY hour_ts LIMIT 10000)`, days(cfg.TrafficDays)}} {
 		for ctx.Err() == nil {
 			res, err := s.db.ExecContext(ctx, job.sql, now.Add(-job.age).Unix())
 			if err != nil {
 				if ctx.Err() == nil {
-					slog.Warn("日志留存清理失败")
+					slog.Warn("历史数据清理失败", "error", err)
 				}
 				break
 			}

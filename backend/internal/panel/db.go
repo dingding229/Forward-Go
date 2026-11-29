@@ -195,7 +195,7 @@ func scanRule(s scanner) (r rule, err error) {
 
 // applyReport commits the watermark and both aggregates atomically. Replaying a
 // previously committed report (including after a lost ACK) cannot add bytes twice.
-func applyReport(db *sql.DB, nodeID int64, stream string, seq int64, report proto.Report, now time.Time, hour int64) error {
+func applyReport(db *sql.DB, nodeID int64, stream string, seq int64, report proto.Report, now time.Time, hour, connCutoff int64) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -215,7 +215,7 @@ func applyReport(db *sql.DB, nodeID int64, stream string, seq int64, report prot
 		if healthChanges, err = storeHealth(tx, nodeID, report.Health, now); err != nil {
 			return err
 		}
-		if err = storeConnections(tx, nodeID, report, now); err != nil {
+		if err = storeConnections(tx, nodeID, report, now, connCutoff); err != nil {
 			return err
 		}
 		for _, t := range report.Traffic {

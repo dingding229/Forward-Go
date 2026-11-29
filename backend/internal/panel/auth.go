@@ -90,7 +90,11 @@ func replacePassword(db *sql.DB, c credentials, pass string) error {
 }
 
 func ResetPassword(pass string) (err error) {
-	db, err := openDB(env("DATA_DIR", defaultDataDir))
+	dir, err := panelDataDir()
+	if err != nil {
+		return err
+	}
+	db, err := openDB(dir)
 	if err != nil {
 		return err
 	}

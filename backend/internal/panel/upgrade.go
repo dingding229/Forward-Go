@@ -37,6 +37,8 @@ func (s *server) job(arch string) (proto.Upgrade, error) {
 		return proto.Upgrade{}, err
 	}
 	u := proto.Upgrade{Version: s.agentVersion, AgentSHA: manifestChecksum(string(manifest), arch+"/fwd-agent"), CoreSHA: manifestChecksum(string(manifest), arch+"/fwd-core"), URLs: map[string]proto.DownloadURLs{}}
+	// Agents resolve these paths using their own installed panel address,
+	// not the public URL used for newly generated installation commands.
 	for _, a := range agentArchitectures {
 		u.URLs[a] = proto.DownloadURLs{Agent: "/agent/download/fwd-agent?arch=" + a, Core: "/agent/download/fwd-core?arch=" + a}
 	}

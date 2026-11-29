@@ -66,7 +66,7 @@ func TestReportDeduplicated(t *testing.T) {
 	hour := s.localHour(now).Unix()
 	replay := func(stream string, seq int64) {
 		t.Helper()
-		err := applyReport(s.db, 1, stream, seq, proto.Report{Traffic: []proto.Traffic{{ID: 1, Up: 10, Down: 20}, {ID: 2, Up: 999}}}, now, hour)
+		err := applyReport(s.db, 1, stream, seq, proto.Report{Traffic: []proto.Traffic{{ID: 1, Up: 10, Down: 20}, {ID: 2, Up: 999}}}, now, hour, now.Add(-days(7)).Unix())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +218,9 @@ func TestAgentSession(t *testing.T) {
 
 func TestInstallAgentCommands(t *testing.T) {
 	s, token := testPanel(t)
-	s.panelURL = "https://panel.example.com/path'quote"
+	cfg := *s.settings()
+	cfg.PanelURL = "https://panel.example.com/path'quote"
+	s.liveSettings.Store(&cfg)
 	h := s.handler()
 	created := request(t, h, "POST", "/api/nodes", token, `{"name":"A"}`, 201)
 	var n node

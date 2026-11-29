@@ -301,7 +301,7 @@ func (s *server) agentWS(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil {
 				now := time.Now()
-				err = applyReport(s.db, id, hello.Stream, msg.Seq, v, now, s.localHour(now).Unix())
+				err = applyReport(s.db, id, hello.Stream, msg.Seq, v, now, s.localHour(now).Unix(), now.Add(-days(s.settings().ConnDays)).Unix())
 				ack = err == nil
 			}
 		default:

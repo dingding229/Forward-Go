@@ -326,9 +326,16 @@ func (s *server) putAutoBackup(w http.ResponseWriter, r *http.Request) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	previous, _, err := s.autoBackupMeta(r.Context())
+	if err != nil {
+		return err
+	}
 	if err := s.writeAutoBackupSetting(r.Context(), autoConfigKey, cfg); err != nil {
 		return err
 	}
+	changedSettings(r, previous, cfg)
 	output(w, 200, cfg)
 	return nil
 }

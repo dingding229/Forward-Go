@@ -27,7 +27,7 @@ func TestHealthReportHistoryFailoverAndBackup(t *testing.T) {
 	older := now.Unix()/300*300 - 299
 	report := func(seq int64, samples ...proto.Health) {
 		t.Helper()
-		if err := applyReport(s.db, 1, "test", seq, proto.Report{Health: samples}, now, now.Unix()); err != nil {
+		if err := applyReport(s.db, 1, "test", seq, proto.Report{Health: samples}, now, now.Unix(), now.Add(-days(7)).Unix()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,7 +67,7 @@ func TestHealthReportHistoryFailoverAndBackup(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action='rule.failover.exclude'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	s.expireLogs(context.Background(), now.Add(25*time.Hour))
+	s.expireHistory(context.Background(), now.Add(25*time.Hour))
 	request(t, h, "GET", "/api/rules/1/health?range=24h", auth, "", 200)
 	snapshot, err := s.snapshot(false)
 	if err != nil {

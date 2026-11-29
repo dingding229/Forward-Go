@@ -185,7 +185,7 @@ func (c *releaseCache) run(ctx context.Context) {
 	}
 }
 
-func (s *server) systemInfo(w http.ResponseWriter, r *http.Request) error {
+func (s *server) systemInfo(w http.ResponseWriter, _ *http.Request) error {
 	out := struct {
 		Version         string `json:"version"`
 		AgentVersion    string `json:"agent_version"`
@@ -193,7 +193,7 @@ func (s *server) systemInfo(w http.ResponseWriter, r *http.Request) error {
 		PanelURL        string `json:"panel_url"`
 		LatestVersion   string `json:"latest_version,omitempty"`
 		UpdateAvailable bool   `json:"update_available"`
-	}{Version: s.version, AgentVersion: s.agentVersion, CoreVersion: coreReleaseVersion, PanelURL: s.publicURL(r)}
+	}{Version: s.version, AgentVersion: s.agentVersion, CoreVersion: coreReleaseVersion, PanelURL: s.settings().PanelURL}
 	if latest := s.releaseInfo.value.Load(); latest != nil {
 		out.LatestVersion = *latest
 		if v := releaseVersion(s.version); v != "" {
