@@ -11,7 +11,7 @@
 ## 鉴权
 ### POST /api/auth/login
 req `{"username":"admin","password":"..."}` → `{"token":"<jwt>","expires_at":1767000000}`
-- 管理员由首次注册创建；已有数据库的管理员保持不变。登录、注册与重置共用失败限速。
+- 管理员由首次注册创建；已有数据库的管理员保持不变。登录、注册、重置、改密与备份密码确认共用失败限速。
 
 ### POST /api/auth/password
 req `{"old_password":"...","new_password":"..."}` → `{"ok":true}`
@@ -189,8 +189,8 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - 旧部署（库里已有管理员）升级后直接视为已初始化。
 
 ## 2. 找回密码（日志一次性重置码）
-- `POST /api/auth/forgot`（无需鉴权，无请求体）→ 始终 `{"ok":true}`。面板生成 **重置码**（8 位数字 + 字母混合，排除易混字符），打印到日志：`[Forward-Go] 密码重置码: XXXX-XXXX（15 分钟内有效，仅可使用一次）`。限速：全局 60 秒最多生成 1 个，新码生成后旧码作废。只存哈希。
-- `POST /api/auth/reset`（无需鉴权）req `{"code","new_password"}` → `{"ok":true}`。码错误同样计入失败限速；单个码最多尝试 5 次后作废。成功后码作废。
+- `POST /api/auth/forgot`（无需鉴权，无请求体）→ 始终 `{"ok":true}`。面板生成 **重置码**（8 位数字 + 字母混合，排除易混字符），打印到日志：`[Forward-Go] 密码重置码: XXXX-XXXX（15 分钟内有效，仅可使用一次）`。有效期内不重复生成、不作废已有码。仅在码用完或到期后生成，且全局至少间隔 60 秒；每来源 10 分钟最多受理 3 次，超出时静默返回相同结果。只存哈希，同一码只记录一次。
+- `POST /api/auth/reset`（无需鉴权）req `{"code","new_password"}` → `{"ok":true}`。码错误同样计入失败限速；单个码错误满 5 次后不可用，等原有效期届满后才能补发；成功后立即作废。
 - 命令行兜底：`docker compose exec panel forward-go reset-password`，交互或 `--password` 参数直接重置（容器内执行即视为有服务器权限）。
 - **改密码 / 重置密码后，之前签发的所有 JWT 立即失效**（claims 里带 `ver`，与库中 `token_version` 比对）。
 
@@ -217,7 +217,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 ## 5. 安全基线（必须满足）
 - JWT：HS256，claims 含 `sub`、`exp`、`ver`；`JWT_SECRET` 未设置则随机 32 字节持久化在库。
 - 所有 token / key / 码比较使用常量时间比较。
-- 登录、注册、重置共用失败限速，按 IP（取 `RemoteAddr`；仅当环境变量 `TRUSTED_PROXIES` 包含来源时才信任 `X-Forwarded-For`）。
+- 登录、注册、重置、改密与备份密码确认共用限速：IPv4 按单地址，IPv6 按 `/64`；取 `RemoteAddr`，仅当 `TRUSTED_PROXIES` 包含来源时才信任 `X-Forwarded-For`。同来源第 5 次认证失败返回 429，并锁定 10 分钟。全局每滚动分钟达到 300 次失败后，后续失败返回 429，未锁定来源的正确凭据不受影响。
 - 响应头：`Content-Security-Policy`（`default-src 'self'`，按前端实际需要放宽 style）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`。
 - 请求体大小限制（JSON 1MB，备份导入 50MB），WS 单帧上限 1MB，读超时。
 - 规则字段严格校验：`listen_addr` 必须是合法 IP；`remote`/`extra_remotes` 只允许 `host:port`（host 为 IP、`[IPv6]` 或合法域名）；`balance` 只允许 `roundrobin|iphash` + 数字权重；`listen_transport`/`remote_transport` 只允许 fwd-core transport 语法字符集（字母数字及 `;=/.,:_-`），禁止换行和引号，防止配置注入。单节点规则数上限 1000。

@@ -36,18 +36,7 @@ func TestSecurityAndReset(t *testing.T) {
 	if ip := s.clientIP(req); ip != "192.0.2.3" {
 		t.Fatal(ip)
 	}
-	now := time.Now()
-	for i := 0; i < maxAttempts; i++ {
-		key := time.Unix(int64(i), 0).String()
-		s.attempts[key] = attempt{5, now.Add(time.Minute)}
-	}
-	if s.allowed("new", now) {
-		t.Fatal("unexpected capacity")
-	}
-	s.sweep(now.Add(time.Hour))
-	if len(s.attempts) != 0 {
-		t.Fatal("expiry sweep failed")
-	}
+
 }
 func TestBackupTransactional(t *testing.T) {
 	s, token := testPanel(t)
@@ -102,7 +91,7 @@ func TestRegistrationLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s := &server{db: db, secret: "secret", attempts: map[string]attempt{}, setupReady: true, setupHash: sha256.Sum256([]byte("key"))}
+	s := &server{db: db, secret: "secret", setupReady: true, setupHash: sha256.Sum256([]byte("key"))}
 	h := s.handler()
 	request(t, h, "GET", "/api/auth/status", "", "", 200)
 	for i := 0; i < 5; i++ {

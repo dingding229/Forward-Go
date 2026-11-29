@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"forward-go/internal/proto"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const backupLimit = 50 << 20
@@ -36,21 +35,7 @@ type backup struct {
 }
 
 func (s *server) backupPassword(r *http.Request, pw string) error {
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
-	ip, now := s.clientIP(r), time.Now()
-	if !s.allowed(ip, now) {
-		return locked
-	}
-	c, err := admin(s.db)
-	if err != nil {
-		return err
-	}
-	if bcrypt.CompareHashAndPassword([]byte(c.hash), []byte(pw)) != nil {
-		return s.failure(ip, now, "管理员密码错误")
-	}
-	delete(s.attempts, ip)
-	return nil
+	return s.withAdminPassword(r, pw, &apiError{401, "管理员密码错误"}, func(credentials) error { return nil })
 }
 func eachRow(tx *sql.Tx, q string, f func(*sql.Rows) error) error {
 	rows, err := tx.Query(q)

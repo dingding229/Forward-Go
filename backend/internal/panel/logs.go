@@ -24,10 +24,11 @@ const connectionsPerRule = 100_000
 
 type auditSpec struct{ action, kind, detail string }
 
+var forgotAudit = auditSpec{"auth.forgot", "auth", "请求密码重置码"}
+
 var auditRoutes = map[string]auditSpec{
 	"POST /api/auth/login":               {"auth.login", "auth", "登录"},
 	"POST /api/auth/register":            {"auth.register", "auth", "首次注册"},
-	"POST /api/auth/forgot":              {"auth.forgot", "auth", "请求密码重置码"},
 	"POST /api/auth/reset":               {"auth.reset", "auth", "重置密码"},
 	"POST /api/auth/password":            {"auth.password", "auth", "修改密码"},
 	"POST /api/nodes":                    {"node.create", "node", "创建节点"},
@@ -102,12 +103,12 @@ type logWindow struct {
 }
 
 func (s *server) allowLog(r *http.Request) bool {
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
 	ip, now := s.clientIP(r), time.Now()
-	if !s.allowed(ip, now) {
+	if s.authLimits.blocked(authSource(ip), now) {
 		return false
 	}
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
 	if s.logWindows == nil {
 		s.logWindows = map[string]logWindow{}
 	}
@@ -118,7 +119,7 @@ func (s *server) allowLog(r *http.Request) bool {
 	}
 	if !ok {
 		if len(s.logWindows) >= maxAttempts {
-			s.sweepLog(now)
+			sweepWindows(s.logWindows, now)
 		}
 		if len(s.logWindows) >= maxAttempts {
 			return false
@@ -132,10 +133,10 @@ func (s *server) allowLog(r *http.Request) bool {
 	s.logWindows[ip] = w
 	return true
 }
-func (s *server) sweepLog(now time.Time) {
-	for ip, w := range s.logWindows {
+func sweepWindows(windows map[string]logWindow, now time.Time) {
+	for ip, w := range windows {
 		if !now.Before(w.until) {
-			delete(s.logWindows, ip)
+			delete(windows, ip)
 		}
 	}
 }

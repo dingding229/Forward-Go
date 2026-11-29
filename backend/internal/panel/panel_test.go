@@ -20,7 +20,7 @@ func testPanel(t *testing.T) (*server, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	s := &server{db: db, secret: "unit-test", agentVersion: "0.2.0", zone: time.UTC, peers: map[int64]*peer{}, attempts: map[string]attempt{}, setupHash: sha256.Sum256([]byte("setup")), setupReady: true}
+	s := &server{db: db, secret: "unit-test", agentVersion: "0.2.0", zone: time.UTC, peers: map[int64]*peer{}, setupHash: sha256.Sum256([]byte("setup")), setupReady: true}
 	w := request(t, s.handler(), "POST", "/api/auth/register", "", `{"setup_key":"setup","username":"test","password":"test-pass"}`, 200)
 	var d struct{ Token string }
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {

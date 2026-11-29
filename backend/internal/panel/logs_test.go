@@ -63,7 +63,7 @@ func TestAuditRegistrationAndResetFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s := &server{db: db, setupReady: true, setupHash: sha256.Sum256([]byte("valid-secret")), attempts: map[string]attempt{}}
+	s := &server{db: db, setupReady: true, setupHash: sha256.Sum256([]byte("valid-secret"))}
 	request(t, s.handler(), "POST", "/api/auth/register", "", `{"setup_key":"private-wrong","username":"someone","password":"private-pass-value"}`, 401)
 	var detail string
 	var success bool

@@ -31,6 +31,7 @@ type server struct {
 	db                                      *sql.DB
 	version, agentVersion, secret, panelURL string
 	trusted                                 []netip.Prefix
+	authStateMu                             sync.Mutex // protects setup and reset state, not credential hashing
 	setupHash                               [32]byte
 	setupReady                              bool
 	code                                    resetCode
@@ -39,8 +40,9 @@ type server struct {
 	zone                                    *time.Location
 	mu                                      sync.Mutex // serializes agent ownership, rule changes and reports
 	peers                                   map[int64]*peer
-	attemptMu                               sync.Mutex
-	attempts                                map[string]attempt
+	authLimits                              authLimiter
+	forgotWindows                           map[string]logWindow
+	logMu                                   sync.Mutex
 	systemLog                               *logbuf.Ring[logbuf.Entry]
 	logWindows                              map[string]logWindow
 	changelog                               []changelogEntry
@@ -300,7 +302,7 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if err != nil {
 		return err
 	}
-	s := &server{db: db, version: version, agentVersion: agentVersion, secret: secret, panelURL: strings.TrimRight(env("PANEL_URL", ""), "/"), trusted: trusted, zone: zone, systemLog: store, peers: map[int64]*peer{}, attempts: map[string]attempt{}}
+	s := &server{db: db, version: version, agentVersion: agentVersion, secret: secret, panelURL: strings.TrimRight(env("PANEL_URL", ""), "/"), trusted: trusted, zone: zone, systemLog: store, peers: map[int64]*peer{}}
 	if s.changelog, err = loadChangelog(); err != nil {
 		slog.Warn("读取版本更新日志失败", "error", err)
 	}
@@ -359,10 +361,13 @@ func (s *server) maintain(ctx context.Context) {
 		}
 		s.expireUpgrades(ctx, now)
 		s.expireLogs(ctx, now)
-		s.attemptMu.Lock()
-		s.sweep(now)
-		s.sweepLog(now)
-		s.attemptMu.Unlock()
+		s.authLimits.sweep(now)
+		s.authStateMu.Lock()
+		sweepWindows(s.forgotWindows, now)
+		s.authStateMu.Unlock()
+		s.logMu.Lock()
+		sweepWindows(s.logWindows, now)
+		s.logMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return

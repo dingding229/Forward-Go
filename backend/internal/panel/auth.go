@@ -155,46 +155,6 @@ func (s *server) verify(token string) bool {
 	return err == nil && cl.Version == c.ver && secretEqual(c.name, cl.Subject)
 }
 
-const maxAttempts = 4096
-
-var locked = &apiError{429, "失败次数过多，请 10 分钟后重试"}
-
-type attempt struct {
-	failures int
-	until    time.Time
-}
-
-func (s *server) sweep(now time.Time) {
-	for ip, a := range s.attempts {
-		if !now.Before(a.until) {
-			delete(s.attempts, ip)
-		}
-	}
-}
-func (s *server) allowed(ip string, now time.Time) bool {
-	a, ok := s.attempts[ip]
-	if ok && !now.Before(a.until) {
-		delete(s.attempts, ip)
-		ok = false
-	}
-	if ok {
-		return a.failures < 5
-	}
-	if len(s.attempts) >= maxAttempts {
-		s.sweep(now)
-	}
-	return len(s.attempts) < maxAttempts
-}
-func (s *server) failure(ip string, now time.Time, msg string) error {
-	a := s.attempts[ip]
-	a.failures++
-	a.until = now.Add(10 * time.Minute)
-	s.attempts[ip] = a
-	if a.failures >= 5 {
-		return locked
-	}
-	return &apiError{401, msg}
-}
 func (s *server) authReply(w http.ResponseWriter, c credentials) {
 	exp := time.Now().Add(7 * 24 * time.Hour).Unix()
 	output(w, 200, map[string]any{"token": s.issue(c, exp), "expires_at": exp})
@@ -216,21 +176,27 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &b); err != nil {
 		return err
 	}
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
 	if _, err := admin(s.db); !errors.Is(err, sql.ErrNoRows) {
 		if err != nil {
 			return err
 		}
 		return &apiError{409, "管理员已注册"}
 	}
-	ip, now := s.clientIP(r), time.Now()
-	if !s.allowed(ip, now) {
-		return locked
+	a, err := s.authLimits.begin(r.Context(), authSource(s.clientIP(r)))
+	if err != nil {
+		return err
 	}
+	defer a.close()
 	key := sha256.Sum256([]byte(b.Key))
-	if !s.setupReady || subtle.ConstantTimeCompare(key[:], s.setupHash[:]) != 1 {
-		return s.failure(ip, now, "注册密钥错误")
+	s.authStateMu.Lock()
+	ready := s.setupReady
+	valid := subtle.ConstantTimeCompare(key[:], s.setupHash[:]) == 1
+	s.authStateMu.Unlock()
+	if !ready {
+		return &apiError{409, "管理员已注册"}
+	}
+	if !valid {
+		return a.finish(false, &apiError{401, "注册密钥错误"})
 	}
 	if !usernamePattern.MatchString(b.Username) {
 		return bad("用户名须为 3–32 位字母、数字、下划线、点或连字符")
@@ -242,12 +208,23 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err = s.db.Exec(`INSERT INTO settings VALUES ('admin_user',?),('admin_hash',?)`, b.Username, string(h)); err != nil {
+	err = func() error {
+		s.authStateMu.Lock()
+		defer s.authStateMu.Unlock()
+		if !s.setupReady {
+			return &apiError{409, "管理员已注册"}
+		}
+		if _, err := s.db.Exec(`INSERT INTO settings VALUES ('admin_user',?),('admin_hash',?)`, b.Username, string(h)); err != nil {
+			return err
+		}
+		s.setupReady = false
+		s.setupHash = [32]byte{}
+		return nil
+	}()
+	if err != nil {
 		return err
 	}
-	s.setupReady = false
-	s.setupHash = [32]byte{}
-	delete(s.attempts, ip)
+	a.finish(true, nil)
 	c, err := admin(s.db)
 	if err != nil {
 		return err
@@ -260,20 +237,20 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &b); err != nil {
 		return err
 	}
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
-	ip, now := s.clientIP(r), time.Now()
-	if !s.allowed(ip, now) {
-		return locked
+	a, err := s.authLimits.begin(r.Context(), authSource(s.clientIP(r)))
+	if err != nil {
+		return err
 	}
+	defer a.close()
 	c, err := admin(s.db)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(c.hash), []byte(b.Password)) != nil || !secretEqual(b.Username, c.name) {
-		return s.failure(ip, now, "用户名或密码错误")
+	if err := a.check(func() bool {
+		return err == nil && bcrypt.CompareHashAndPassword([]byte(c.hash), []byte(b.Password)) == nil && secretEqual(b.Username, c.name)
+	}, &apiError{401, "用户名或密码错误"}); err != nil {
+		return err
 	}
-	delete(s.attempts, ip)
 	s.authReply(w, c)
 	return nil
 }
@@ -285,21 +262,44 @@ func (s *server) password(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &b); err != nil {
 		return err
 	}
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
+	if err := s.withAdminPassword(r, b.Old, &apiError{400, "旧密码错误"}, func(c credentials) error {
+		if err := replacePassword(s.db, c, b.New); err != nil {
+			return err
+		}
+		s.invalidateReset(c.ver)
+		return nil
+	}); err != nil {
+		return err
+	}
+	output(w, 200, map[string]bool{"ok": true})
+	return nil
+}
+
+// withAdminPassword shares the credential budget across password changes and backups.
+func (s *server) withAdminPassword(r *http.Request, password string, mismatch *apiError, verified func(credentials) error) error {
+	a, err := s.authLimits.begin(r.Context(), authSource(s.clientIP(r)))
+	if err != nil {
+		return err
+	}
+	defer a.close()
 	c, err := admin(s.db)
 	if err != nil {
 		return err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(c.hash), []byte(b.Old)) != nil {
-		return bad("旧密码错误")
-	}
-	if err = replacePassword(s.db, c, b.New); err != nil {
+	if err := a.check(func() bool {
+		return bcrypt.CompareHashAndPassword([]byte(c.hash), []byte(password)) == nil
+	}, mismatch); err != nil {
 		return err
 	}
-	s.code = resetCode{}
-	output(w, 200, map[string]bool{"ok": true})
-	return nil
+	return verified(c)
+}
+
+func (s *server) invalidateReset(version int64) {
+	s.authStateMu.Lock()
+	defer s.authStateMu.Unlock()
+	if s.code.version == version {
+		s.code = resetCode{}
+	}
 }
 
 type resetCode struct {
@@ -330,18 +330,59 @@ func newCode() (string, error) {
 	}
 	return string(b), nil
 }
+
+// allowForgot is called with authStateMu held. Its bounded, fixed-window
+// counters are separate from failures so a forgot request can't lock a login.
+func (s *server) allowForgot(ip string, now time.Time) bool {
+	w := s.forgotWindows[ip]
+	if !now.Before(w.until) {
+		if s.forgotWindows == nil {
+			s.forgotWindows = make(map[string]logWindow)
+		}
+		if _, exists := s.forgotWindows[ip]; !exists && len(s.forgotWindows) >= maxAttempts {
+			var oldest string
+			var until time.Time
+			for k, v := range s.forgotWindows {
+				if oldest == "" || v.until.Before(until) {
+					oldest, until = k, v.until
+				}
+			}
+			delete(s.forgotWindows, oldest)
+		}
+		w = logWindow{until: now.Add(10 * time.Minute)}
+	}
+	if w.count >= 3 {
+		return false
+	}
+	w.count++
+	s.forgotWindows[ip] = w
+	return true
+}
+
 func (s *server) forgot(w http.ResponseWriter, r *http.Request) error {
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
+	ip := s.clientIP(r)
+	s.authStateMu.Lock()
 	now := time.Now()
-	if now.Sub(s.lastCode) >= time.Minute {
+	allowed := s.allowForgot(authSource(ip), now)
+	var name, issued string
+	if allowed {
 		if c, err := admin(s.db); err == nil {
-			if code, err := newCode(); err == nil {
-				s.lastCode = now
-				s.code = resetCode{hash: sha256.Sum256([]byte(code)), expires: now.Add(15 * time.Minute), version: c.ver}
-				slog.Info("[Forward-Go] 密码重置码: " + code + "（15 分钟内有效，仅可使用一次）")
+			name = c.name
+			if now.Sub(s.lastCode) >= time.Minute && (!now.Before(s.code.expires) || s.code.version != c.ver) {
+				if code, err := newCode(); err == nil {
+					issued = code
+					s.lastCode = now
+					s.code = resetCode{hash: sha256.Sum256([]byte(code)), expires: now.Add(15 * time.Minute), version: c.ver}
+				}
 			}
 		}
+	}
+	s.authStateMu.Unlock()
+	if issued != "" {
+		slog.Info("[Forward-Go] 密码重置码: " + issued + "（15 分钟内有效，仅可使用一次）")
+	}
+	if allowed {
+		writeAudit(s.db, forgotAudit, ip, name, 0, true)
 	}
 	output(w, 200, map[string]bool{"ok": true})
 	return nil
@@ -354,31 +395,33 @@ func (s *server) reset(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &b); err != nil {
 		return err
 	}
-	s.attemptMu.Lock()
-	defer s.attemptMu.Unlock()
-	ip, now := s.clientIP(r), time.Now()
-	if !s.allowed(ip, now) {
-		return locked
+	a, err := s.authLimits.begin(r.Context(), authSource(s.clientIP(r)))
+	if err != nil {
+		return err
 	}
+	defer a.close()
 	c, err := admin(s.db)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	candidate := sha256.Sum256([]byte(strings.ToUpper(strings.TrimSpace(b.Code))))
-	if err != nil || !now.Before(s.code.expires) || s.code.version != c.ver || subtle.ConstantTimeCompare(candidate[:], s.code.hash[:]) != 1 {
-		if now.Before(s.code.expires) {
-			s.code.failures++
-			if s.code.failures >= 5 {
-				s.code = resetCode{}
-			}
-		}
-		return s.failure(ip, now, "重置码错误或已失效")
+	s.authStateMu.Lock()
+	usable := err == nil && time.Now().Before(s.code.expires) && s.code.version == c.ver && s.code.failures < maxIPFailures
+	valid := subtle.ConstantTimeCompare(candidate[:], s.code.hash[:]) == 1 && usable
+	if usable && !valid {
+		// Keep the expiry even when guesses exhaust the code. An anonymous
+		// forgot request must not issue another one before that expiry.
+		s.code.failures++
+	}
+	s.authStateMu.Unlock()
+	if !valid {
+		return a.finish(false, &apiError{401, "重置码错误或已失效"})
 	}
 	if err = replacePassword(s.db, c, b.Password); err != nil {
 		return err
 	}
-	s.code = resetCode{}
-	delete(s.attempts, ip)
+	s.invalidateReset(c.ver)
+	a.finish(true, nil)
 	output(w, 200, map[string]bool{"ok": true})
 	return nil
 }
