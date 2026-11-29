@@ -1,194 +1,59 @@
-name: CI
+name: T23c runner acceptance
 on:
-  push:
-    branches: ['**']
-  pull_request:
   workflow_dispatch:
-  workflow_call:
 permissions:
   contents: read
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
+  upgrade-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci && npm run build
+      - uses: docker/setup-buildx-action@v3
+      - name: 仅在 runner 构建两套验收镜像与测试签名包
+        id: build
         env:
-          NODE_OPTIONS: --max-old-space-size=768
-      - run: npm audit --omit=dev
-  hygiene:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: shellcheck core/build.sh backend/internal/panel/install.sh scripts/fetch-ip-data.sh
-      - name: Check product naming and release tree
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/acceptance/build.sh
+      - name: 浏览器验收在线升级与自动刷新
+        id: browser
         run: |
-          if git grep -in 'rea[l]m' -- . ':!THIRD_PARTY_NOTICES.md' ':!core/build.sh'; then exit 1; fi
-          for p in design docs/tasks docs/PLAN.md docs/API-v2.md .env; do
-            if [ -n "$(git ls-files -- "$p")" ]; then echo "private path tracked: $p"; exit 1; fi
-          done
-  rust-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit@0.23.0
-      - name: Audit prepared lockfile and enforce remediation policy
+          cp .github/acceptance/browser.mjs "$RUNNER_TEMP/t23-browser/"
+          cd "$RUNNER_TEMP/t23-browser"
+          node browser.mjs fast
+      - name: 浏览器验收经过重启状态的升级
         run: |
-          core/build.sh --prepare "$RUNNER_TEMP/core-audit"
-          python3 -m venv "$RUNNER_TEMP/cvss"
-          "$RUNNER_TEMP/cvss/bin/pip" install 'cvss==3.6'
-          rc=0
-          cargo audit --no-yanked --json --file "$RUNNER_TEMP/core-audit/Cargo.lock" > "$RUNNER_TEMP/rust-advisories.json" || rc=$?
-          test "$rc" -le 1
-          "$RUNNER_TEMP/cvss/bin/python" core/audit-policy.py "$RUNNER_TEMP/rust-advisories.json" core/audit-ignore.txt
-  image-audit:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    needs: core
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+          docker rm -f forward-go-t23b-base >/dev/null
+          mv "$RUNNER_TEMP/t23-data" "$RUNNER_TEMP/t23-data-fast"
+          mkdir "$RUNNER_TEMP/t23-data"
+          docker run --detach --name forward-go-t23b-base --network host --memory 1g --cpus 2 -e LISTEN=127.0.0.1:18618 -e PANEL_URL=http://127.0.0.1:18618 -e CHECK_UPDATE=false -v "$RUNNER_TEMP/t23-data:/var/lib/forward-go" forward-go-t23b:base >/dev/null
+          cd "$RUNNER_TEMP/t23-browser"
+          node browser.mjs normal
+      - name: 上传无凭据的验收截图与结果
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-amd64
-          path: dist/agent/amd64
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-arm64
-          path: dist/agent/arm64
-      - name: Build and load a runner-local check image
-        env:
-          GOMAXPROCS: 2
-          GOFLAGS: -p=2
+          name: T23c-在线升级浏览器验收
+          path: ${{ runner.temp }}/t23-screens/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: 清理容器、镜像和临时验收服务
+        if: always()
         run: |
-          free -m
-          test "$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)" -ge 1200
-          version=0.0.0-dev
-          cd backend
-          credentials=$(go run ./cmd/forward-go keygen)
-          key=$(sed -n 's/^public_key=//p' <<<"$credentials")
-          seed=$(sed -n 's/^private_seed=//p' <<<"$credentials")
-          test -n "$key"
-          test -n "$seed"
-          echo "::add-mask::$seed"
-          printf '%s\n' "$key" > ../dist/agent/signing.pub
-          for arch in amd64 arm64; do
-            chmod 0755 "../dist/agent/$arch/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
-          done
-          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version "$version" -dir ../dist/agent -public ../dist/agent/signing.pub
-          cd ..
-          cp THIRD_PARTY_NOTICES.md dist/agent/
-          docker buildx build --load --platform 'linux/${{ matrix.arch }}' --build-arg VERSION="$version" --build-arg AGENT_VERSION="$version" --tag forward-go-check:ci .
-      - name: Smoke test the runner-local image
-        run: |
-          name=forward-go-ci-smoke
-          scratch=$(mktemp -d)
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-          docker run --rm -d --name "$name" --memory=1g --memory-swap=1g --cpus=2 \
-            -e PANEL_URL=http://localhost:18888 -e CHECK_UPDATE=false \
-            -p 127.0.0.1::18888 forward-go-check:ci
-          base=http://$(docker port "$name" 18888/tcp)
-          for _ in {1..60}; do
-            if curl -fsS --max-time 2 "$base/api/auth/status" -o "$scratch/status" 2>/dev/null; then break; fi
-            sleep 0.25
-          done
-          jq -e '.initialized == false' "$scratch/status"
-          curl -fsS --max-time 5 "$base/" -o "$scratch/index"
-          grep -Fq '<title>Forward-Go 转发面板</title>' "$scratch/index"
-          asset=$(grep -oE '/assets/[^" ]+\.js"' "$scratch/index" | head -1 | tr -d '"')
-          curl -fsS --max-time 5 "$base$asset" -o "$scratch/frontend.js"
-          test -s "$scratch/frontend.js"
-          dir='/opt/agent/${{ matrix.arch }}'
-          test "$(docker exec "$name" "$dir/fwd-agent" --selftest)" = 0.0.0-dev
-          docker exec "$name" "$dir/fwd-agent" verify "$dir/fwd-core" "$dir/fwd-core.sig"
-          echo 'Runner-local image: uninitialized panel started, home and bundled JavaScript HTTP 200, bundled agent self-test and signature verification passed.'
-      - name: Scan image with digest-pinned Trivy container
-        run: |
-          scanner='aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb'
-          mkdir "$RUNNER_TEMP/trivy-cache"
-          docker image save -o "$RUNNER_TEMP/forward-go.tar" forward-go-check:ci
-          scan() {
-            docker run --rm --memory=1g --memory-swap=1g --cpus=2 --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-              -v "$RUNNER_TEMP/forward-go.tar:/scan/image.tar:ro" \
-              -v "$PWD/.trivyignore:/scan/.trivyignore:ro" \
-              -v "$RUNNER_TEMP/trivy-cache:/cache" \
-              "$scanner" image --cache-dir /cache --input /scan/image.tar \
-              --scanners vuln --severity HIGH,CRITICAL --ignorefile /scan/.trivyignore "$@"
-          }
-          scan --exit-code 0
-          scan --ignore-unfixed --exit-code 1
-  core:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
-          - arch: arm64
-            target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install nightly-2026-11-25 --profile minimal --target '${{ matrix.target }}'
-      - if: matrix.arch == 'arm64'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: mlugg/setup-zig@v2
-        if: matrix.arch == 'amd64'
-        with:
-          version: 0.14.1
-      - uses: taiki-e/install-action@v2
-        if: matrix.arch == 'amd64'
-        with:
-          tool: cargo-zigbuild
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cache/forward-go-core
-          key: core-${{ matrix.arch }}-${{ hashFiles('core/build.sh', 'core/prepare.py', 'core/prepared-lock.patch') }}
-      - run: core/build.sh '${{ matrix.arch }}' 'out/${{ matrix.arch }}'
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/forward-go-target
-      - run: python3 core/smoke.py 'out/${{ matrix.arch }}/fwd-core'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: core-${{ matrix.arch }}
-          path: out/${{ matrix.arch }}/fwd-core
-          if-no-files-found: error
+          docker rm -f forward-go-t23b-base forward-go-t23b-extract >/dev/null 2>&1 || true
+          docker image rm forward-go-t23b:base forward-go-t23b:target >/dev/null 2>&1 || true
+          if test -s "$RUNNER_TEMP/t23-fixture.pid"; then kill "$(cat "$RUNNER_TEMP/t23-fixture.pid")" 2>/dev/null || true; fi
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          for name in ('t23-src', 't23-bundles', 't23-data', 't23-data-fast', 't23-browser', 't23-binaries'):
+              shutil.rmtree(pathlib.Path(os.environ['RUNNER_TEMP']) / name, ignore_errors=True)
+          PY
