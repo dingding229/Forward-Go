@@ -206,7 +206,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 
 ## 4. 一键更新被控
 - 面板镜像内置的被控版本：`GET /api/system/info` 增加 `agent_version`。
-- 节点对象增加 `agent_version`（原 `version` 字段改名）、`upgrade`：`{"state":"idle|pending|downloading|installing|done|failed","msg":"","target":"版本","updated_at":0}`、`upgrade_available`（在线且面板内置版本严格更新）。
+- 节点对象增加 `agent_version`（原 `version` 字段改名）、`upgrade`：`{"state":"idle|pending|downloading|installing|done|failed","msg":"","target":"版本","updated_at":0}`、`upgrade_available`（在线且面板内置 `agent_version` 按 SemVer 严格高于节点版本）。版本号是唯一的更新依据；即使只改 `fwd-core`，也必须发布更高的 `agent_version`。相同版本（包括仅改构建元数据）不会下发，也会被被控拒绝。内核哈希只用于校验文件及决定是否需要重启转发进程。
 - `POST /api/nodes/:id/upgrade` → Node；`POST /api/nodes/upgrade` req `{"ids":[...]}`（空数组 = 全部可升级在线节点）→ `{"queued":n}`。
 - WS 新消息：
   - `upgrade` P→A `{"version","agent_sha256","core_sha256","arch_urls":{"amd64":{...},"arm64":{...}}}`：下载地址为面板 `/agent/download/...`（agent 只接受与其 `PANEL_URL` 同源的地址）。

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,7 +32,6 @@ type stagedUpdate struct {
 	dir         string
 	job         proto.Upgrade
 	agent, core []byte
-	coreOnly    bool
 	err         error
 }
 
@@ -155,9 +153,6 @@ func (p updateFiles) apply(u stagedUpdate) error {
 		return err
 	}
 	p.clear()
-	if u.coreOnly {
-		return installExecutable(p.core, u.core)
-	}
 	for _, name := range []string{p.core, p.agent} {
 		b, err := os.ReadFile(name)
 		if err != nil {
@@ -300,11 +295,6 @@ func stageUpdate(ctx context.Context, p updateFiles, baseURL, current string, u 
 		if _, err = readCoreVersion(ctx, filepath.Join(out.dir, "fwd-core")); err != nil {
 			return errors.New("候选内核自检失败")
 		}
-		trigger, err := os.ReadFile(p.agent)
-		if err != nil {
-			return err
-		}
-		out.coreOnly = current == u.Version && bytes.Equal(trigger, out.agent)
 		return nil
 	}()
 	return

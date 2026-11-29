@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+
 	"strings"
 	"testing"
 	"time"
@@ -81,5 +83,19 @@ func TestUpdateChecksumAndRedirect(t *testing.T) {
 	redirected, _ := url.Parse(src.URL + "/redirect")
 	if _, err := fetchUpdate(context.Background(), base, redirected, good); err == nil {
 		t.Fatal("redirect accepted")
+	}
+}
+
+func TestStageUpgradeRejectsEqualOrOlderBeforeDownload(t *testing.T) {
+	p := updateFiles{dir: filepath.Join(t.TempDir(), "update")}
+	for _, v := range []string{"0.2.4-edge.10", "0.2.4-edge.10+rebuilt", "0.2.4-edge.9"} {
+		u := proto.Upgrade{Version: v, CoreSHA: strings.Repeat("a", 64), URLs: map[string]proto.DownloadURLs{runtime.GOARCH: {}}}
+		result := stageUpdate(t.Context(), p, "http://127.0.0.1", "0.2.4-edge.10", u)
+		if result.err == nil || result.err.Error() != "拒绝降级或重复版本更新" {
+			t.Fatalf("version %s: %v", v, result.err)
+		}
+	}
+	if _, err := os.Stat(p.dir); !os.IsNotExist(err) {
+		t.Fatalf("rejected upgrade touched staging directory: %v", err)
 	}
 }

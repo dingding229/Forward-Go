@@ -295,7 +295,6 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 	}
 	var coreQueue []int64
 	var coreWorker *worker
-	rollingStartup := false
 	var startupResult string
 	coreFailed := false
 	advanceCore := func() {
@@ -334,34 +333,18 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 			a.workers[id] = coreWorker
 			return
 		}
-		if rollingStartup {
-			rollingStartup = false
-			startupResult = "done"
-			if coreFailed {
-				startupResult = "failed"
-			}
-			if active != nil {
-				msg := ""
-				if coreFailed {
-					msg = "部分规则未能用新内核启动"
-				}
-				sendUpgrade(startupResult, msg)
-			}
-			return
-		}
+		startupResult = "done"
+		msg := ""
 		if coreFailed {
-			sendUpgrade("failed", "部分规则未能用新内核启动")
-		} else {
-			sendUpgrade("done", "")
+			startupResult = "failed"
+			msg = "部分规则未能用新内核启动"
 		}
 		if active != nil {
-			active.Close()
-			active = nil
+			sendUpgrade(startupResult, msg)
 		}
 	}
 	coreQueue = a.oldCoreWorkers()
 	if len(coreQueue) > 0 {
-		rollingStartup = true
 		advanceCore()
 	}
 	probeTick := time.NewTicker(probeInterval)
@@ -432,19 +415,7 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 				sendUpgrade("failed", "无法提交更新")
 				continue
 			}
-			if !u.coreOnly {
-				return ErrHandoff
-			}
-			nextHash, err := fileSHA(a.bin)
-			if err != nil {
-				sendUpgrade("failed", "无法读取新内核校验值")
-				continue
-			}
-			a.coreHash = nextHash
-			a.coreReuse = coreSupportsReuse(ctx, a.bin)
-			coreFailed = false
-			coreQueue = a.oldCoreWorkers()
-			advanceCore()
+			return ErrHandoff
 		case e := <-events:
 			if e.disconnected {
 				if active == e.conn {

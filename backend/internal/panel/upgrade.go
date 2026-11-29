@@ -23,6 +23,8 @@ type upgradeInfo struct {
 func activeUpgrade(state string) bool {
 	return state == "pending" || state == "downloading" || state == "installing"
 }
+
+// Only the signed distribution version determines upgrade eligibility.
 func (s *server) canUpgrade(n node) bool {
 	return n.Online && seal.Newer(s.agentVersion, n.AgentVersion)
 }
@@ -146,7 +148,7 @@ func (s *server) applyUpgradeStatus(id int64, v proto.UpgradeStatus) error {
 			}
 		}
 		return err
-	case "done": // A live ack is only used for an in-process, core-only upgrade.
+	case "done": // The new agent acknowledges rolling core restarts after handoff.
 		tx, err := s.db.Begin()
 		if err != nil {
 			return err
