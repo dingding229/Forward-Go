@@ -183,7 +183,7 @@ function renderUpgradeBadge(row: NodeItem) {
   if (state === 'installing') {
     return h(NTag, { size: 'tiny', type: 'info', bordered: false, round: true }, () => '安装重启中')
   }
-  if (state === 'failed') {
+  if (state === 'failed' && row.upgrade_available) {
     const reason = formatUpgradeFailReason(row.upgrade?.msg)
     const tag = h(NTag, { size: 'tiny', type: 'error', bordered: false, round: true }, () =>
       reason.includes('签名') ? '验签失败' : '更新失败',
@@ -200,7 +200,7 @@ function renderUpgradeBadge(row: NodeItem) {
 }
 
 const hasAnyUpgradeAction = computed(() =>
-  nodes.value.some((row) => row.online && (row.upgrade_available || row.upgrade?.state === 'failed')),
+  nodes.value.some((row) => row.online && row.upgrade_available),
 )
 
 const moreOptions: DropdownOption[] = [
@@ -351,7 +351,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
     fixed: isMobile.value ? undefined : 'right',
     render(row) {
       const isBusy = ['pending', 'downloading', 'installing'].includes(row.upgrade?.state || '')
-      const canUpgrade = row.online && (row.upgrade_available || row.upgrade?.state === 'failed')
+      const canUpgrade = row.online && row.upgrade_available
       return h(NSpace, { size: 2, wrap: false }, () => [
         canUpgrade
           ? h(
@@ -459,7 +459,7 @@ const tableScrollX = computed(() =>
             <n-tag size="tiny" :type="row.core_mode === 'merged' ? 'info' : 'default'" :bordered="false">
               {{ row.core_mode === 'merged' ? '合并' : '独立' }}
             </n-tag>
-            <n-tag v-if="row.upgrade?.state === 'failed'" size="tiny" type="error" :bordered="false" round>
+            <n-tag v-if="row.upgrade?.state === 'failed' && row.upgrade_available" size="tiny" type="error" :bordered="false" round>
               {{ formatUpgradeFailReason(row.upgrade.msg).includes('签名') ? '验签失败' : '更新失败' }}
             </n-tag>
             <n-tag v-else-if="row.online && row.upgrade_available" size="tiny" type="warning" :bordered="false" round>
@@ -490,7 +490,7 @@ const tableScrollX = computed(() =>
 
         <div class="mc-actions">
           <n-button
-            v-if="row.online && (row.upgrade_available || row.upgrade?.state === 'failed')"
+            v-if="row.online && row.upgrade_available"
             size="tiny"
             type="primary"
             secondary

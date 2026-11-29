@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"forward-go/internal/proto"
+	"forward-go/internal/seal"
 	"github.com/gorilla/websocket"
 )
 
@@ -222,17 +223,12 @@ func (s *server) agentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r) // recalculate on each hello using the current proxy snapshot
+	now := time.Now().Unix()
 	_, err = s.db.Exec(`UPDATE nodes SET last_seen=?,agent_version=?,core_version=?,ip=?,address_probes=?,
 		ipv4=CASE WHEN ? THEN ipv4 ELSE '' END,ipv6=CASE WHEN ? THEN ipv6 ELSE '' END WHERE id=?`,
-		time.Now().Unix(), hello.Version, hello.CoreVersion, ip, hello.AddressProbes, hello.AddressProbes, hello.AddressProbes, id)
-	if err == nil && hello.CoreVersion == coreReleaseVersion && !hello.CoreRolling {
-		var res sql.Result
-		res, err = s.db.Exec(`UPDATE upgrades SET state='done',msg='',updated_at=? WHERE node_id=? AND state='installing' AND target=?`, time.Now().Unix(), id, hello.Version)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
-				s.auditUpgrade(id, true)
-			}
-		}
+		now, hello.Version, hello.CoreVersion, ip, hello.AddressProbes, hello.AddressProbes, hello.AddressProbes, id)
+	if err == nil {
+		err = s.reconcileUpgradeOnHello(id, hello, now)
 	}
 
 	if err != nil {
@@ -345,4 +341,36 @@ func (s *server) applyStatuses(id int64, v proto.Statuses) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func (s *server) reconcileUpgradeOnHello(id int64, hello proto.Hello, now int64) error {
+	if hello.CoreVersion != coreReleaseVersion || hello.CoreRolling {
+		return nil
+	}
+	var state, target string
+	err := s.db.QueryRow(`SELECT state,target FROM upgrades WHERE node_id=?`, id).Scan(&state, &target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch state {
+	case "failed", "pending", "downloading", "installing":
+	default:
+		return nil
+	}
+	if seal.Version(hello.Version) == "" || seal.Version(target) == "" || seal.Newer(target, hello.Version) {
+		return nil
+	}
+	res, err := s.db.Exec(`UPDATE upgrades SET state='done',msg='',updated_at=? WHERE node_id=? AND state=? AND target=?`, now, id, state, target)
+	if err != nil {
+		return err
+	}
+	if state == "installing" && target == hello.Version {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.auditUpgrade(id, true)
+		}
+	}
+	return nil
 }

@@ -167,7 +167,7 @@ const memText = computed(() => {
 
     <n-space :size="8" wrap>
       <n-button
-        v-if="node?.online && (node?.upgrade_available || node?.upgrade?.state === 'failed')"
+        v-if="node?.online && node?.upgrade_available"
         size="small"
         type="primary"
         :loading="isUpgrading"
@@ -194,7 +194,7 @@ const memText = computed(() => {
   </div>
 
   <n-alert
-    v-if="node?.upgrade?.state === 'failed'"
+    v-if="node?.upgrade?.state === 'failed' && node?.upgrade_available"
     type="error"
     :bordered="false"
     style="margin-bottom: 14px"
