@@ -221,7 +221,8 @@ func (s *server) agentWS(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("初始同步失败", "node_id", id, "error", err)
 		return
 	}
-	_, err = s.db.Exec(`UPDATE nodes SET last_seen=?,agent_version=?,core_version=?,ip=? WHERE id=?`, time.Now().Unix(), hello.Version, hello.CoreVersion, s.clientIP(r), id)
+	ip := s.clientIP(r) // recalculate on each hello using the current proxy snapshot
+	_, err = s.db.Exec(`UPDATE nodes SET last_seen=?,agent_version=?,core_version=?,ip=? WHERE id=?`, time.Now().Unix(), hello.Version, hello.CoreVersion, ip, id)
 	if err == nil && hello.CoreVersion == coreReleaseVersion && !hello.CoreRolling {
 		var res sql.Result
 		res, err = s.db.Exec(`UPDATE upgrades SET state='done',msg='',updated_at=? WHERE node_id=? AND state='installing' AND target=?`, time.Now().Unix(), id, hello.Version)
@@ -243,7 +244,7 @@ func (s *server) agentWS(w http.ResponseWriter, r *http.Request) {
 		old.disconnect()
 	}
 	s.mu.Unlock()
-	slog.Info("节点上线", "node_id", id, "ip", s.clientIP(r))
+	slog.Info("节点上线", "node_id", id, "ip", ip)
 	defer func() {
 		close(p.stop)
 		s.mu.Lock()

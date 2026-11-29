@@ -229,7 +229,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 ## 5. 安全基线（必须满足）
 - JWT：HS256，claims 含 `sub`、`exp`、`ver`；`JWT_SECRET` 未设置则随机 32 字节持久化在库。
 - 所有 token / key / 码比较使用常量时间比较。
-- 登录、注册、重置、改密与备份密码确认共用限速：IPv4 按单地址，IPv6 按 `/64`；取 `RemoteAddr`，仅当 `TRUSTED_PROXIES` 包含来源时才信任 `X-Forwarded-For`。同来源第 5 次认证失败返回 429，并锁定 10 分钟。全局每滚动分钟达到 300 次失败后，后续失败返回 429，未锁定来源的正确凭据不受影响。
+- 登录、注册、重置、改密与备份密码确认共用限速：IPv4 按单地址，IPv6 按 `/64`；取 `RemoteAddr`；仅当直连来源为回环、容器默认网关或额外可信代理时，才从右向左解析 `X-Forwarded-For`，或在该头不存在时使用单个合法的 `X-Real-IP`。同来源第 5 次认证失败返回 429，并锁定 10 分钟。全局每滚动分钟达到 300 次失败后，后续失败返回 429，未锁定来源的正确凭据不受影响。
 - 响应头：`Content-Security-Policy`（`default-src 'self'`，按前端实际需要放宽 style）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`。
 - 请求体大小限制（JSON 1MB，备份导入 50MB），WS 单帧上限 1MB，读超时。
 - 规则字段严格校验：`listen_addr` 必须是合法 IP；`remote`/`extra_remotes` 只允许 `host:port`（host 为 IP、`[IPv6]` 或合法域名）；`balance` 只允许 `roundrobin|iphash` + 数字权重；`listen_transport`/`remote_transport` 只允许 fwd-core transport 语法字符集（字母数字及 `;=/.,:_-`），禁止换行和引号，防止配置注入。单节点规则数上限 1000。
@@ -300,7 +300,8 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 
 ## 11. 系统设置
 
-- `GET /api/settings/panel` → `{"panel_url":"https://panel.example.com","trusted_proxies":""}`。`PUT` 同路径，提交全部两个字段，成功返回当前值；生效即时。地址必须为 HTTP(S) 绝对 URL，不含账号、查询参数或片段，可包含反向代理子路径。可信代理为逗号分隔的 IP/CIDR，可留空；只有可信来源的转发头才会用于判断访问者地址。
+- `GET /api/settings/panel` → `{"panel_url":"https://panel.example.com","trusted_proxies":"","detected_proxies":["127.0.0.1","::1","172.31.0.1"]}`。`PUT` 同路径，提交 `panel_url`、`trusted_proxies`，成功返回同样的结构；保存立即生效。地址必须为 HTTP(S) 绝对 URL，不含账号、查询参数或片段，可包含反向代理子路径。
+- `trusted_proxies` 是额外可信代理，逗号分隔的 IP/CIDR，可留空；`detected_proxies` 是只读列表，列出回环代表地址和当前默认网关。实际信任 `127.0.0.0/8`、`::1`、自动检测出的网关单个地址与额外代理，不自动信任其它私网地址。网关在启动时和每 5 分钟重新读取；读取失败时自动列表回退为回环，显式配置不受影响。节点 IP 在每次 WebSocket `hello` 时按当前规则计算。
 - `GET /api/settings/retention` → `{"audit_log_days":90,"conn_log_days":7,"traffic_history_days":90}`。`PUT` 同路径，提交全部三个字段，成功返回当前值。范围依次为 7–3650、1–90、7–3650 天（每一天按 24 小时计）。查询立即按对应留存范围过滤，曲线仍保持既有时间桶、范围外无数据；下次维护清理超期记录。累计流量和目标健康历史不受此设置影响。
 - 均需管理员登录，格式或字段不合法返回 `400 {"error":"中文错误"}`。成功的设置变更写审计（`settings.panel`、`settings.retention`、`backup.auto.update`），记录校验后的 `before` / `after` 值。
-- 数据库缺少设置时才从 Compose 环境变量或默认值初始化。之后以数据库为准，包括显式保存的空可信代理列表。`LISTEN` 和 `DATA_DIR` 是进程启动参数，不由 API 管理。
+- 数据库缺少设置时才从 Compose 环境变量或默认值初始化。之后以数据库为准，包括显式保存的空额外可信代理列表。`LISTEN` 和 `DATA_DIR` 是进程启动参数，不由 API 管理。

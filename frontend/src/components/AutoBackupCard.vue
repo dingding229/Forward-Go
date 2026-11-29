@@ -180,25 +180,31 @@ function confirmDelete(file: AutoBackupFile) {
     <p class="hint intro">定期备份节点、规则和所选流量记录。备份包含节点令牌，请妥善保管并另做异地备份。首次启动时可在 <code>docker-compose.yml</code> 预设，之后以这里的设置为准。</p>
     <n-alert v-if="failure" type="error" :show-icon="false" title="无法读取备份状态">{{ failure }}</n-alert>
     <n-form v-if="status" label-placement="top" :show-feedback="false" @submit.prevent="save">
-      <div class="form-grid">
+      <div class="toggle-grid" data-testid="backup-toggles">
         <n-form-item label="启用自动备份"><n-switch v-model:value="form.enabled" aria-label="启用自动备份" /></n-form-item>
+        <n-form-item label="包含流量数据"><n-switch v-model:value="form.include_traffic" aria-label="包含流量数据" /></n-form-item>
+      </div>
+      <div class="schedule-grid" data-testid="backup-schedule">
         <n-form-item label="执行频率">
-          <n-select v-model:value="form.frequency" :options="frequencies" aria-label="执行频率" />
+          <n-select v-model:value="form.frequency" :options="frequencies" :disabled="!form.enabled" aria-label="执行频率" />
         </n-form-item>
         <n-form-item v-if="form.frequency === 'daily'" label="每日执行时间">
-          <n-input v-model:value="form.daily_time" placeholder="03:00" :maxlength="5" aria-label="每日执行时间" />
+          <n-input v-model:value="form.daily_time" :disabled="!form.enabled" placeholder="03:00" :maxlength="5" aria-label="每日执行时间" />
         </n-form-item>
         <n-form-item v-else label="备份间隔">
-          <n-select v-model:value="form.interval_hours" :options="hours" aria-label="备份间隔" />
+          <n-select v-model:value="form.interval_hours" :options="hours" :disabled="!form.enabled" aria-label="备份间隔" />
         </n-form-item>
         <n-form-item label="保留份数">
-          <n-input-number v-model:value="form.retention" :min="1" :max="30" :precision="0" aria-label="保留份数" />
+          <n-input-number v-model:value="form.retention" :disabled="!form.enabled" :min="1" :max="30" :precision="0" aria-label="保留份数" />
         </n-form-item>
-        <n-form-item label="包含流量数据"><n-switch v-model:value="form.include_traffic" aria-label="包含流量数据" /></n-form-item>
       </div>
       <div class="form-footer">
         <span class="hint">面板时区：{{ status.timezone }}</span>
-        <n-button type="primary" attr-type="submit" :loading="saving">保存设置</n-button>
+        <div class="form-actions">
+          <n-button secondary type="primary" attr-type="button" :loading="starting || waitingForRun || status.running"
+            :disabled="starting || waitingForRun || status.running" @click="runNow">立即备份</n-button>
+          <n-button type="primary" attr-type="submit" :loading="saving">保存设置</n-button>
+        </div>
       </div>
     </n-form>
     <n-skeleton v-else-if="!failure" text :repeat="2" />
@@ -206,8 +212,6 @@ function confirmDelete(file: AutoBackupFile) {
     <section v-if="status" class="history">
       <div class="history-title">
         <h3>最近一次运行</h3>
-        <n-button size="small" secondary type="primary" :loading="starting || waitingForRun || status.running"
-          :disabled="starting || waitingForRun || status.running" @click="runNow">立即备份</n-button>
       </div>
       <div class="run-state" aria-live="polite">
         <n-tag v-if="status.running || waitingForRun" size="small" type="info">正在备份</n-tag>
@@ -260,13 +264,14 @@ function confirmDelete(file: AutoBackupFile) {
 </template>
 
 <style scoped>
-.auto-backup, .form-grid > *, .file-row > * { min-width: 0; }
+.auto-backup, .toggle-grid > *, .schedule-grid > *, .file-row > * { min-width: 0; }
 .hint, .file-meta { color: var(--fg-text-2); font-size: 12.5px; }
 .intro { margin: 0 0 14px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.form-grid :deep(.n-input-number) { width: 100%; }
-.form-footer, .history-title, .run-state { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.toggle-grid, .schedule-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 16px; }
+.schedule-grid :deep(.n-input-number) { width: 100%; }
+.form-footer, .form-actions, .history-title, .run-state { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .form-footer { justify-content: space-between; margin-top: 14px; }
+.form-actions { justify-content: flex-end; margin-left: auto; }
 .history { border-top: 1px solid var(--fg-border); margin-top: 18px; padding-top: 16px; }
 .history-title { justify-content: space-between; margin-bottom: 10px; }
 .history-title h3 { font-size: 14px; margin: 0; }
@@ -284,7 +289,8 @@ function confirmDelete(file: AutoBackupFile) {
 .download-filename { margin: 0 0 8px; color: var(--fg-text-2); }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
 @media (min-width: 768px) {
-  .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .toggle-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .schedule-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .file-head, .file-row {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(126px, .52fr) minmax(55px, .22fr) minmax(86px, .22fr);
     align-items: center; gap: 14px; padding: 10px 12px;

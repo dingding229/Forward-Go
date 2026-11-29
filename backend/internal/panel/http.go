@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -32,6 +31,7 @@ type server struct {
 	version, agentVersion, secret string
 	settingsMu                    sync.Mutex // serializes settings persistence and live publication
 	liveSettings                  atomic.Pointer[runtimeSettings]
+	autoProxies                   atomic.Pointer[autoProxySnapshot]
 	authStateMu                   sync.Mutex // protects setup and reset state, not credential hashing
 	setupHash                     [32]byte
 	setupReady                    bool
@@ -128,41 +128,6 @@ func proxyPrefixes(s string) ([]netip.Prefix, error) {
 		out = append(out, prefix)
 	}
 	return out, nil
-}
-func (s *server) clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return "unknown"
-	}
-	ip = ip.Unmap()
-	prefixes := s.settings().trusted
-	trusted := func(ip netip.Addr) bool {
-		for _, p := range prefixes {
-			if p.Contains(ip) {
-				return true
-			}
-		}
-		return false
-	}
-	if !trusted(ip) {
-		return ip.String()
-	}
-	chain := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	for i := len(chain) - 1; i >= 0; i-- {
-		next, err := netip.ParseAddr(strings.TrimSpace(chain[i]))
-		if err != nil {
-			return ip.String()
-		}
-		ip = next.Unmap()
-		if !trusted(ip) {
-			break
-		}
-	}
-	return ip.String()
 }
 func securityHeaders(w http.ResponseWriter) {
 	h := w.Header()
@@ -347,6 +312,12 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	}
 	h := &http.Server{Addr: listen, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	proxyErr := s.updateAutoProxies(readDefaultGateways)
+	if proxyErr != nil {
+		slog.Warn("无法识别默认网关，自动可信代理仅使用回环地址", "error", proxyErr)
+	}
+	proxiesStopped := make(chan struct{})
+	go func() { defer close(proxiesStopped); s.refreshAutoProxies(ctx, proxyErr != nil) }()
 	s.autoBackup = newAutoBackup(ctx, data, time.Now())
 	backupStopped := make(chan struct{})
 	go func() { defer close(backupStopped); s.scheduleAutoBackups() }()
@@ -372,6 +343,7 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	s.autoBackup.wait()
 	<-shutdown
 	<-maintenance
+	<-proxiesStopped
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

@@ -17,6 +17,7 @@ import type {
   NodeLogsResponse,
   NodePayload,
   PanelSettings,
+  PanelSettingsUpdate,
   RetentionSettings,
   RegisterRequest,
   ResetPasswordRequest,
@@ -197,7 +198,7 @@ export const settingsApi = {
   panel() {
     return request<PanelSettings>('/settings/panel')
   },
-  savePanel(settings: PanelSettings) {
+  savePanel(settings: PanelSettingsUpdate) {
     return request<PanelSettings>('/settings/panel', { method: 'PUT', body: settings })
   },
   retention() {

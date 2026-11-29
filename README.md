@@ -77,7 +77,7 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 
 | 配置项 | 说明 |
 |---|---|
-| `TRUSTED_PROXIES` | 反向代理的 IP 或 CIDR（多个用逗号分隔），默认留空。只填写自己信任的代理，否则可能识别不到真实 IP，或允许伪造来源 IP |
+| `TRUSTED_PROXIES` | 「额外可信代理」的初始值，IP 或 CIDR 用逗号分隔，默认留空。本机回环和容器默认网关自动识别；只在代理不在本机时填写，并且只信任自己管理的代理 |
 | `BACKUP_ENABLED` / `BACKUP_INCLUDE_TRAFFIC` | 自动备份开关 / 是否包含流量，默认均为 `true` |
 | `BACKUP_FREQUENCY` / `BACKUP_INTERVAL_HOURS` / `BACKUP_TIME` | 默认每天（`daily`）`03:00` 执行；选择 `interval` 时可设每 6、12 或 24 小时，间隔默认 24 |
 | `BACKUP_RETENTION` | 备份保留份数，1–30，默认 7 |
@@ -95,8 +95,10 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 
 1. 反向代理需要支持 WebSocket，被控通过 WebSocket 连接面板。
 2. 把端口映射改成只监听本机：`"127.0.0.1:18888:18888"`。
-3. 在「系统设置」的「可信代理」里填反向代理的地址。首次启动前也可在 Compose 中加 `TRUSTED_PROXIES` 预设。
+3. 面板会自动识别本机反向代理，不需要手动填写。代理不在本机时，才需要在「系统设置 → 额外可信代理」中填写。请让可信代理设置正确的来源 IP，不要原样透传客户端提供的来源头。
 4. 把面板地址改成 `https://` 地址：首次启动前改 Compose 中的 `PANEL_URL`，之后在「系统设置」中改。已安装的节点如需切换地址，请用新地址重新执行一次安装命令；原地址仍可用时不影响一键更新。
+
+使用反向代理时请只把面板端口绑定到 `127.0.0.1`，不要把面板端口直接暴露到公网。Docker 的用户态代理（例如把 IPv6 入站连接转给 IPv4 容器）可能让外部连接也显示为容器网关，从而允许外部客户端伪造 `X-Forwarded-For`。正常的 IPv4 DNAT 转发保留直连客户端的源 IP，不会把它当作可信网关。
 
 ---
 

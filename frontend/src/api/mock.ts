@@ -9,6 +9,7 @@ import type {
   NodeItem,
   NodeLogLine,
   PanelSettings,
+  PanelSettingsUpdate,
   RetentionSettings,
   RuleHealthPoint,
   RuleItem,
@@ -24,7 +25,7 @@ let nextNodeId = 5
 let nextRuleId = 5
 let isInitialized = true
 
-let mockPanel: PanelSettings = { panel_url: 'http://panel.example.test:18888', trusted_proxies: '' }
+let mockPanel: PanelSettings = { panel_url: 'http://panel.example.test:18888', trusted_proxies: '', detected_proxies: ['127.0.0.1', '::1', '172.31.0.1'] }
 let mockRetention: RetentionSettings = { audit_log_days: 90, conn_log_days: 7, traffic_history_days: 90 }
 
 const mockAutoBackup: AutoBackupStatus = {
@@ -343,7 +344,7 @@ export async function mockRequest<T>(path: string, options: RequestOptions = {})
   }
   if (pathname === '/settings/panel' && method === 'GET') return { ...mockPanel } as T
   if (pathname === '/settings/panel' && method === 'PUT') {
-    mockPanel = { ...options.body as PanelSettings }
+    mockPanel = { ...mockPanel, ...options.body as PanelSettingsUpdate }
     return { ...mockPanel } as T
   }
   if (pathname === '/settings/retention' && method === 'GET') return { ...mockRetention } as T

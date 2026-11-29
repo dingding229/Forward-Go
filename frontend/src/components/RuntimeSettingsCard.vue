@@ -85,42 +85,52 @@ async function saveRetention() {
 </script>
 
 <template>
-  <n-card v-if="kind === 'panel'" size="small" class="fg-card runtime-card" title="面板设置" data-testid="panel-settings">
+  <n-card v-if="kind === 'panel'" size="small" class="fg-card paired-card runtime-card" title="面板设置" data-testid="panel-settings">
     <p class="hint intro">首次启动时可在 <code>docker-compose.yml</code> 预设，之后以这里的设置为准。</p>
     <n-alert v-if="panelError" type="error" class="form-alert" role="alert">
       {{ panelError }}
       <n-button v-if="!panel" size="tiny" text @click="loadPanel">重试</n-button>
     </n-alert>
-    <n-form v-if="panel" label-placement="top" @submit.prevent="savePanel">
+    <n-form v-if="panel" class="fill-form" label-placement="top" @submit.prevent="savePanel">
       <label class="setting-field">
         <span>面板地址</span>
         <n-input v-model:value="panel.panel_url" :disabled="savingPanel" aria-label="面板地址" placeholder="https://panel.example.com" />
-        <small class="hint">修改后，新安装命令使用新地址。已安装的节点如需切换地址，请使用新地址重新执行安装命令；原地址可用时仍可一键更新。</small>
+        <small class="hint">节点要切换到新地址时，请用新安装命令重新安装。原地址可用时仍可一键更新。</small>
       </label>
+      <div class="detected" data-testid="detected-proxies">
+        <span>已自动识别的代理：</span>
+        <ul aria-label="已自动识别的代理">
+          <li v-for="address in panel.detected_proxies" :key="address" class="mono">{{ address }}</li>
+        </ul>
+      </div>
       <label class="setting-field">
-        <span>可信代理</span>
-        <n-input v-model:value="panel.trusted_proxies" :disabled="savingPanel" aria-label="可信代理" placeholder="例如 192.0.2.10,2001:db8::/64" />
-        <small class="hint">仅填写反向代理的 IP 或 CIDR，多个值用逗号分隔。留空不信任转发头；填错可能无法识别访问者 IP，或允许伪造来源 IP。</small>
+        <span>额外可信代理（可选）</span>
+        <n-input v-model:value="panel.trusted_proxies" :disabled="savingPanel" aria-label="额外可信代理（可选）" placeholder="例如 192.0.2.10,2001:db8::/64" />
+        <small class="hint">仅在代理不在本机时填写可信 IP 或网段，多个地址用逗号分隔。填错可能允许伪造来源 IP。</small>
       </label>
-      <n-button type="primary" attr-type="submit" :loading="savingPanel">保存面板设置</n-button>
+      <div class="card-actions">
+        <n-button type="primary" attr-type="submit" :loading="savingPanel">保存面板设置</n-button>
+      </div>
     </n-form>
     <n-skeleton v-else-if="!panelError" text :repeat="2" />
   </n-card>
-  <n-card v-else size="small" class="fg-card runtime-card" title="日志保留" data-testid="retention-settings">
+  <n-card v-else size="small" class="fg-card paired-card runtime-card" title="日志保留" data-testid="retention-settings">
     <p class="hint intro">首次启动时可在 <code>docker-compose.yml</code> 预设，之后以这里的设置为准。</p>
     <n-alert v-if="retentionError" type="error" class="form-alert" role="alert">
       {{ retentionError }}
       <n-button v-if="!retention" size="tiny" text @click="loadRetention">重试</n-button>
     </n-alert>
-    <n-form v-if="retention" label-placement="top" @submit.prevent="saveRetention">
+    <n-form v-if="retention" class="fill-form" label-placement="top" @submit.prevent="saveRetention">
       <label v-for="field in fields" :key="field.key" class="retention-field">
         <span>{{ field.label }}<small class="hint range">{{ field.min }}–{{ field.max }} 天</small></span>
         <n-input-number v-model:value="retention[field.key]" :disabled="savingRetention" :aria-label="`${field.label}保留天数`" :precision="0">
           <template #suffix>天</template>
         </n-input-number>
       </label>
-      <p class="hint cleanup-note">保存后立即限制查询范围；超期记录会在面板下一次清理时删除。</p>
-      <n-button type="primary" attr-type="submit" :loading="savingRetention">保存日志保留</n-button>
+      <p class="hint cleanup-note">保存后查询立即按新范围显示，超期记录在下次清理时删除。</p>
+      <div class="card-actions">
+        <n-button type="primary" attr-type="submit" :loading="savingRetention">保存日志保留</n-button>
+      </div>
     </n-form>
     <n-skeleton v-else-if="!retentionError" text :repeat="2" />
   </n-card>
@@ -134,5 +144,8 @@ async function saveRetention() {
 .setting-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-bottom: 14px; }
 .retention-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 135px); align-items: center; gap: 12px; margin-bottom: 10px; }
 .range { display: block; }
-.cleanup-note { margin: 10px 0 14px; }
+.detected { margin-bottom: 14px; font-size: 12.5px; color: var(--fg-text-2); }
+.detected ul { display: flex; flex-wrap: wrap; gap: 5px 7px; list-style: none; padding: 0; margin: 5px 0 0; }
+.detected li { background: var(--fg-surface-2); border-radius: 5px; padding: 2px 6px; overflow-wrap: anywhere; min-width: 0; }
+.cleanup-note { margin: 10px 0 0; }
 </style>

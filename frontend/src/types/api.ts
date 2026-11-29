@@ -282,9 +282,13 @@ export interface TopIpItem {
   last_seen: number
 }
 
-export interface PanelSettings {
+export interface PanelSettingsUpdate {
   panel_url: string
   trusted_proxies: string
+}
+
+export interface PanelSettings extends PanelSettingsUpdate {
+  detected_proxies: string[]
 }
 
 export interface RetentionSettings {
