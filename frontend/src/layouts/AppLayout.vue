@@ -137,15 +137,17 @@ function handleLogout() {
           </div>
         </div>
 
-        <n-menu
-          class="sider-menu"
-          :collapsed="collapsed"
-          :collapsed-width="64"
-          :collapsed-icon-size="18"
-          :options="menuOptions"
-          :value="activeKey"
-          @update:value="handleMenuSelect"
-        />
+        <div class="sider-menu-scroll">
+          <n-menu
+            class="sider-menu"
+            :collapsed="collapsed"
+            :collapsed-width="64"
+            :collapsed-icon-size="18"
+            :options="menuOptions"
+            :value="activeKey"
+            @update:value="handleMenuSelect"
+          />
+        </div>
 
         <div v-if="!collapsed && sysInfo" class="sider-foot">
           <div class="foot-title">集群版本</div>
@@ -218,30 +220,47 @@ function handleLogout() {
 
 <style scoped>
 .app-layout {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .app-layout > :deep(.n-layout-scroll-container) {
-  min-height: 100vh;
+  height: 100%;
   align-items: stretch;
+  overflow: hidden;
 }
 
 .app-sider {
-  min-height: 100vh;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.app-sider :deep(.n-layout-sider-scroll-container) {
+  height: 100%;
+  overflow: hidden;
 }
 
 .sider-inner {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sider-menu-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .sider-menu {
-  flex: 1;
   padding-top: 6px;
 }
 
 .sider-foot {
+  flex-shrink: 0;
   margin: 12px;
   padding: 11px 12px;
   border-radius: 10px;
@@ -265,18 +284,21 @@ function handleLogout() {
 }
 
 .app-main-layout {
-  min-height: 100vh;
+  height: 100%;
   min-width: 0;
 }
 
 .app-main-layout > :deep(.n-layout-scroll-container) {
-  min-height: 100vh;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
 }
 
 .brand {
   height: 58px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -375,7 +397,13 @@ function handleLogout() {
 }
 
 .main-content {
-  flex: 1;
+  flex: 1 0 auto;
+  overflow: visible;
+}
+
+.main-content > :deep(.n-layout-scroll-container) {
+  overflow: visible;
+  height: auto;
 }
 
 .content-inner {
