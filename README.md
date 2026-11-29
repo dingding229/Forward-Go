@@ -59,11 +59,21 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 
 ## 配置
 
-面板地址、可信代理、自动备份和日志保留都可在 `docker-compose.yml` 的 `environment` 中预设。面板仅在数据库没有对应设置时读入初始值；**之后以后台「系统设置」为准**，页面保存立即生效，不需要重启，修改 Compose 也不会覆盖数据库。
+默认的 `docker-compose.yml` 只需要填 `PANEL_URL`：首次启动时设为被控节点可访问的 HTTP(S) 地址，例如 `https://panel.example.com`。面板地址、可信代理、自动备份和日志保留都在「系统设置」页修改，保存立即生效，不需要重启。
+
+### 可选环境变量
+
+一般不需要，按需加到 `docker-compose.yml` 现有的 `environment` 下。例如将新库的自动备份保留份数预设为 14，并关闭版本检查：
+
+```yaml
+  BACKUP_RETENTION: "14"
+  CHECK_UPDATE: "false"
+```
+
+面板地址、可信代理、自动备份和日志保留只在数据库缺值时读取环境变量作为初始值；**之后以后台「系统设置」为准**，修改 Compose 不会覆盖数据库。未配置的可选项使用默认值。
 
 | 配置项 | 说明 |
 |---|---|
-| `PANEL_URL` | **首次必填**。被控节点可访问的 HTTP(S) 地址，例如 `https://panel.example.com`。页面改地址后，已装节点如需切换，应使用新地址重新运行安装命令；原地址仍可用时不影响一键更新 |
 | `TRUSTED_PROXIES` | 反向代理的 IP 或 CIDR（多个用逗号分隔），默认留空。只填写自己信任的代理，否则可能识别不到真实 IP，或允许伪造来源 IP |
 | `BACKUP_ENABLED` / `BACKUP_INCLUDE_TRAFFIC` | 自动备份开关 / 是否包含流量，默认均为 `true` |
 | `BACKUP_FREQUENCY` / `BACKUP_INTERVAL_HOURS` / `BACKUP_TIME` | 默认每天（`daily`）`03:00` 执行；选择 `interval` 时可设每 6、12 或 24 小时，间隔默认 24 |
@@ -82,8 +92,8 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 
 1. 反向代理需要支持 WebSocket，被控通过 WebSocket 连接面板。
 2. 把端口映射改成只监听本机：`"127.0.0.1:18888:18888"`。
-3. 在 `TRUSTED_PROXIES` 里填反向代理的地址。
-4. 把 `PANEL_URL` 改成 `https://` 地址。已安装的节点需要用新地址重新执行一次安装命令。
+3. 在「系统设置」的「可信代理」里填反向代理的地址。首次启动前也可在 Compose 中加 `TRUSTED_PROXIES` 预设。
+4. 把面板地址改成 `https://` 地址：首次启动前改 Compose 中的 `PANEL_URL`，之后在「系统设置」中改。已安装的节点如需切换地址，请用新地址重新执行一次安装命令；原地址仍可用时不影响一键更新。
 
 ---
 

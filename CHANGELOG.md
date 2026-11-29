@@ -3,7 +3,7 @@
 ## [2.2.0] - 2026-11-29
 
 ### 升级说明
-- 从 2.1.x 升级后，面板在首次启动时将当时 `docker-compose.yml` 中的 `PANEL_URL` 和 `TRUSTED_PROXIES` 写入后台。此后请在「系统设置」页修改这两项；再修改 Compose 中的值不会覆盖后台设置。
+- 从 2.1.x 升级后，面板在首次启动时将当时 `docker-compose.yml` 中的 `PANEL_URL` 和已配置的 `TRUSTED_PROXIES` 写入后台；未配置的可信代理默认留空。此后请在「系统设置」页修改这两项；再修改 Compose 中的值不会覆盖后台设置。
 
 ### 新功能
 - 将 Compose 环境变量作为后台设置初始值

@@ -8,35 +8,7 @@ services:
       - ./data:/var/lib/forward-go
     restart: unless-stopped
     environment:
-      # 必填：填被控可访问的 HTTP(S) 地址，无默认值；仅用于初始化，之后以系统设置页为准。
+      # 被控可访问的面板地址，首次启动必填，之后可在系统设置页修改
       PANEL_URL: "http://panel.example.com:18888"
-      # 可信代理 IP 或 CIDR（逗号分隔），默认留空、不信任转发头；仅用于初始化，之后以系统设置页为准。
-      TRUSTED_PROXIES: ""
-      # 自动备份开关（true/false），默认 true；仅用于初始化，之后以系统设置页为准。
-      BACKUP_ENABLED: "true"
-      # 自动备份频率（daily/interval），默认 daily；仅用于初始化，之后以系统设置页为准。
-      BACKUP_FREQUENCY: "daily"
-      # 按小时备份的间隔（6/12/24 小时），默认 24；仅用于初始化，之后以系统设置页为准。
-      BACKUP_INTERVAL_HOURS: "24"
-      # 每日执行时间（按面板时区，24 小时制 HH:MM），默认 03:00；仅用于初始化，之后以系统设置页为准。
-      BACKUP_TIME: "03:00"
-      # 自动备份保留份数（1–30），默认 7；仅用于初始化，之后以系统设置页为准。
-      BACKUP_RETENTION: "7"
-      # 自动备份是否包含流量（true/false），默认 true；仅用于初始化，之后以系统设置页为准。
-      BACKUP_INCLUDE_TRAFFIC: "true"
-      # 审计日志保留天数（7–3650），默认 90；仅用于初始化，之后以系统设置页为准。
-      AUDIT_LOG_DAYS: "90"
-      # 连接日志保留天数（1–90），默认 7；仅用于初始化，之后以系统设置页为准。
-      CONN_LOG_DAYS: "7"
-      # 流量小时曲线保留天数（7–3650），默认 90；仅用于初始化，之后以系统设置页为准。
-      TRAFFIC_HISTORY_DAYS: "90"
-      # 容器内监听地址，默认 :18888；端口为 1–65535，修改时同步调整 ports 右侧的容器端口。
-      LISTEN: ":18888"
-      # 容器内绝对数据路径，默认 /var/lib/forward-go；修改时同步调整 volumes 右侧的容器路径。
-      DATA_DIR: "/var/lib/forward-go"
-      # 面板日志和自然日统计的时区，默认使用上海时区。
+      # 面板时区，影响日志、每日统计和自动备份时间。
       TZ: Asia/Shanghai
-      # 默认检查 GitHub 上是否有新版本；不希望面板发起检查时改为 "false"。
-      CHECK_UPDATE: "true"
-      # 默认留空，签发登录令牌的密钥会自动生成并保存在数据库里；自定义时请保护本文件（chmod 600）。
-      # JWT_SECRET: ""
