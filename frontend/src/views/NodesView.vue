@@ -2,7 +2,7 @@
 import NodeIpCell from '@/components/NodeIpCell.vue'
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NSpace, NTag, NTooltip, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
+import { NButton, NDropdown, NSpace, NTag, NTooltip, useDialog, useMessage, type DataTableColumns, type DropdownOption } from 'naive-ui'
 import { nodesApi, systemApi } from '@/api'
 import { formatBytes, formatRelativeTime, formatTime, formatUpgradeFailReason } from '@/utils/format'
 import type { NodeItem, SystemInfo } from '@/types/api'
@@ -203,23 +203,39 @@ const hasAnyUpgradeAction = computed(() =>
   nodes.value.some((row) => row.online && (row.upgrade_available || row.upgrade?.state === 'failed')),
 )
 
+const moreOptions: DropdownOption[] = [
+  { label: '安装', key: 'install' },
+  { label: '编辑', key: 'edit' },
+  { label: '重置', key: 'reset' },
+  { type: 'divider', key: 'd1' },
+  { label: () => h('span', { style: 'color: var(--fg-err)' }, '删除'), key: 'delete' },
+]
+
+function handleMoreAction(key: string | number, row: NodeItem) {
+  if (key === 'install') openInstall(row)
+  else if (key === 'edit') openEdit(row)
+  else if (key === 'reset') confirmResetToken(row)
+  else if (key === 'delete') confirmDelete(row)
+}
+
 const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '名称',
     key: 'name',
     minWidth: 112,
     render(row) {
+      const btn = h(
+        NButton,
+        {
+          text: true,
+          type: 'primary',
+          style: 'font-weight: 600; max-width: 100%',
+          onClick: () => router.push(`/nodes/${row.id}`),
+        },
+        { default: () => h('span', { class: 'nowrap-ellipsis' }, row.name) },
+      )
       return h('div', { style: 'min-width: 0' }, [
-        h(
-          NButton,
-          {
-            text: true,
-            type: 'primary',
-            style: 'font-weight: 600; max-width: 100%',
-            onClick: () => router.push(`/nodes/${row.id}`),
-          },
-          { default: () => h('span', { class: 'nowrap-ellipsis' }, row.name) },
-        ),
+        h(NTooltip, {}, { trigger: () => btn, default: () => (row.remark ? `${row.name}（${row.remark}）` : row.name) }),
         row.remark
           ? h('div', { class: 'nowrap-ellipsis', style: 'display: block; font-size: 11.5px; color: var(--fg-text-3); margin-top: 2px' }, row.remark)
           : null,
@@ -229,7 +245,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '状态',
     key: 'online',
-    width: 64,
+    width: 58,
     render(row) {
       return h('span', { style: 'white-space: nowrap' }, [
         h('span', { class: ['status-dot', row.online ? 'online' : 'offline'] }),
@@ -240,18 +256,18 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: 'IP',
     key: 'ip',
-    width: 120,
+    width: 108,
     render: (row) => h(NodeIpCell, { node: row, trigger: 'hover' }),
   },
   {
     title: 'CPU / 内存',
     key: 'sys',
-    width: 116,
+    width: 102,
     render(row) {
       if (!row.sys || !row.sys.mem_total) return '-'
       const memPct = Math.round((row.sys.mem_used / row.sys.mem_total) * 100)
       return h('div', { class: 'mono', style: 'font-size: 12px; white-space: nowrap' }, [
-        h('span', { class: 'fg-bar-track', style: 'width: 30px; margin-right: 4px' }, [
+        h('span', { class: 'fg-bar-track', style: 'width: 24px; margin-right: 4px' }, [
           h('span', { class: ['fg-bar-fill', memPct >= 75 ? 'warn' : ''], style: `width: ${Math.min(memPct, 100)}%` }),
         ]),
         `${row.sys.cpu.toFixed(1)}%/${memPct}%`,
@@ -261,7 +277,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '被控版本',
     key: 'agent_version',
-    width: 114,
+    width: 102,
     render(row) {
       const ver = row.agent_version || '-'
       const badge = renderUpgradeBadge(row)
@@ -281,7 +297,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '模式 / 进程',
     key: 'core_mode',
-    width: 104,
+    width: 90,
     render(row) {
       const merged = row.core_mode === 'merged'
       const procs = row.sys?.core_procs
@@ -298,13 +314,13 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '规则',
     key: 'rule_count',
-    width: 54,
+    width: 48,
     render: (row) => h('span', { class: 'mono' }, row.rule_count),
   },
   {
     title: '累计流量',
     key: 'traffic',
-    width: 100,
+    width: 90,
     render(row) {
       return h('div', { class: 'mono', style: 'font-size: 11.5px; line-height: 1.45; white-space: nowrap' }, [
         h('div', `↑ ${formatBytes(row.traffic_up)}`),
@@ -315,7 +331,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '最后在线',
     key: 'last_seen',
-    width: 96,
+    width: 82,
     render(row) {
       if (!row.last_seen) return '-'
       return h(
@@ -331,7 +347,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: hasAnyUpgradeAction.value ? 240 : 204,
+    width: hasAnyUpgradeAction.value ? 136 : 104,
     fixed: isMobile.value ? undefined : 'right',
     render(row) {
       const isBusy = ['pending', 'downloading', 'installing'].includes(row.upgrade?.state || '')
@@ -352,10 +368,19 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
             )
           : null,
         h(NButton, { size: 'tiny', quaternary: true, type: 'primary', style: 'padding: 0 4px', onClick: () => openLogs(row) }, () => '日志'),
-        h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openInstall(row) }, () => '安装'),
-        h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openEdit(row) }, () => '编辑'),
-        h(NButton, { size: 'tiny', quaternary: true, type: 'warning', style: 'padding: 0 4px', onClick: () => confirmResetToken(row) }, () => '重置'),
-        h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 4px', onClick: () => confirmDelete(row) }, () => '删除'),
+        h(
+          NDropdown,
+          {
+            trigger: 'click',
+            placement: 'bottom-end',
+            options: moreOptions,
+            onSelect: (key: string | number) => handleMoreAction(key, row),
+          },
+          {
+            default: () =>
+              h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px' }, () => '更多 ▾'),
+          },
+        ),
       ])
     },
   },
@@ -499,12 +524,12 @@ const tableScrollX = computed(() =>
 
 <style scoped>
 .nodes-table :deep(.n-data-table-th) {
-  padding: 8px 10px;
+  padding: 8px 8px;
   white-space: nowrap;
 }
 
 .nodes-table :deep(.n-data-table-td) {
-  padding: 8px 10px;
+  padding: 8px 8px;
 }
 
 .mobile-list {
