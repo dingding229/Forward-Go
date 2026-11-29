@@ -72,12 +72,8 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-latest
-            asset: Linux-64bit
-            sha: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
           - arch: arm64
             runner: ubuntu-24.04-arm
-            asset: Linux-ARM64
-            sha: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
     runs-on: ${{ matrix.runner }}
     needs: core
     steps:
@@ -110,15 +106,22 @@ jobs:
           RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -mode official -version 2.0.1 -dir ../dist/agent -public ../dist/agent/signing.pub
           cd ..
           cp THIRD_PARTY_NOTICES.md dist/agent/
-          docker build --platform 'linux/${{ matrix.arch }}' --tag forward-go-audit:ci .
-      - name: Scan image with pinned Trivy
+          docker build --platform 'linux/${{ matrix.arch }}' --build-arg VERSION=2.0.1 --build-arg AGENT_VERSION=2.0.1 --tag forward-go-audit:ci .
+      - name: Scan image with digest-pinned Trivy container
         run: |
-          url='https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_${{ matrix.asset }}.tar.gz'
-          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/trivy.tgz"
-          printf '%s  %s\n' '${{ matrix.sha }}' "$RUNNER_TEMP/trivy.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP" trivy
-          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 0 forward-go-audit:ci
-          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore --exit-code 1 forward-go-audit:ci
+          scanner='aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb'
+          mkdir "$RUNNER_TEMP/trivy-cache"
+          docker image save -o "$RUNNER_TEMP/forward-go.tar" forward-go-audit:ci
+          scan() {
+            docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+              -v "$RUNNER_TEMP/forward-go.tar:/scan/image.tar:ro" \
+              -v "$PWD/.trivyignore:/scan/.trivyignore:ro" \
+              -v "$RUNNER_TEMP/trivy-cache:/cache" \
+              "$scanner" image --cache-dir /cache --input /scan/image.tar \
+              --scanners vuln --severity HIGH,CRITICAL --ignorefile /scan/.trivyignore "$@"
+          }
+          scan --exit-code 0
+          scan --ignore-unfixed --exit-code 1
   core:
     strategy:
       fail-fast: false
