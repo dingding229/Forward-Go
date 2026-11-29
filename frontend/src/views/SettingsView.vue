@@ -300,7 +300,7 @@ function confirmImport() {
 <style scoped>
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .settings-grid > * { min-width: 0; }
-.settings-grid :deep(.paired-card > .n-card__content), .settings-grid :deep(.fill-form) {
+.settings-grid :deep(.paired-card > .n-card-content), .settings-grid :deep(.fill-form) {
   display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0;
 }
 .settings-grid :deep(.card-actions) { margin-top: auto; padding-top: 12px; display: flex; flex-wrap: wrap; }
