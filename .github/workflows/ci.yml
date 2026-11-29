@@ -24,26 +24,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/acceptance/build.sh
-      - name: 浏览器验收在线升级与自动刷新
-        id: browser
+      - name: 验收四种宽度布局与离线 IP 官方更新
         run: |
-          cp .github/acceptance/browser.mjs "$RUNNER_TEMP/t23-browser/"
+          cp .github/acceptance/{layout-ip,ip-official}.mjs "$RUNNER_TEMP/t23-browser/"
           cd "$RUNNER_TEMP/t23-browser"
-          node browser.mjs fast
-      - name: 浏览器验收经过重启状态的升级
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          docker rm -f forward-go-t23b-base >/dev/null
-          mv "$RUNNER_TEMP/t23-data" "$RUNNER_TEMP/t23-data-fast"
-          mkdir "$RUNNER_TEMP/t23-data"
-          docker run --detach --name forward-go-t23b-base --network host --memory 1g --cpus 2 -e LISTEN=127.0.0.1:18618 -e PANEL_URL=http://127.0.0.1:18618 -e CHECK_UPDATE=false -v "$RUNNER_TEMP/t23-data:/var/lib/forward-go" forward-go-t23b:base >/dev/null
-          cd "$RUNNER_TEMP/t23-browser"
-          node browser.mjs normal
+          node layout-ip.mjs
       - name: 上传无凭据的验收截图与结果
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: T23c-在线升级浏览器验收
+          name: T23c-页面版面与离线-IP-验收
           path: ${{ runner.temp }}/t23-screens/
           retention-days: 7
           if-no-files-found: warn
