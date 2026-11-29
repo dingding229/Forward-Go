@@ -31,7 +31,8 @@ const upgradeModalMode = ref<'single' | 'batch'>('single')
 const upgradeTargetNode = ref<NodeItem | null>(null)
 const batchUpgradeIDs = ref<number[]>([])
 
-const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
+const isMobile = computed(() => viewportWidth.value < 768)
 let timer: number | null = null
 
 const highRulePerRuleNodes = computed(() =>
@@ -52,7 +53,7 @@ const hasActiveUpgrade = computed(() =>
 )
 
 function handleResize() {
-  isMobile.value = window.innerWidth < 768
+  viewportWidth.value = window.innerWidth
 }
 
 function scheduleNextPoll() {
@@ -218,11 +219,15 @@ function handleMoreAction(key: string | number, row: NodeItem) {
   else if (key === 'delete') confirmDelete(row)
 }
 
-const columns = computed<DataTableColumns<NodeItem>>(() => [
+const columns = computed<DataTableColumns<NodeItem>>(() => {
+  const vw = viewportWidth.value
+  const nameWidth = vw >= 1600 ? 196 : vw >= 1400 ? 172 : 114
+  const ipWidth = vw >= 1600 ? 148 : vw >= 1400 ? 142 : 118
+  return [
   {
     title: '名称',
     key: 'name',
-    minWidth: 112,
+    width: nameWidth,
     render(row) {
       const btn = h(
         NButton,
@@ -256,13 +261,13 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: 'IP',
     key: 'ip',
-    width: 108,
+    width: ipWidth,
     render: (row) => h(NodeIpCell, { node: row, trigger: 'hover' }),
   },
   {
     title: 'CPU / 内存',
     key: 'sys',
-    width: 102,
+    minWidth: 102,
     render(row) {
       if (!row.sys || !row.sys.mem_total) return '-'
       const memPct = Math.round((row.sys.mem_used / row.sys.mem_total) * 100)
@@ -277,7 +282,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '被控版本',
     key: 'agent_version',
-    width: 102,
+    minWidth: 100,
     render(row) {
       const ver = row.agent_version || '-'
       const badge = renderUpgradeBadge(row)
@@ -297,7 +302,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '模式 / 进程',
     key: 'core_mode',
-    width: 90,
+    minWidth: 90,
     render(row) {
       const merged = row.core_mode === 'merged'
       const procs = row.sys?.core_procs
@@ -320,7 +325,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '累计流量',
     key: 'traffic',
-    width: 90,
+    minWidth: 90,
     render(row) {
       return h('div', { class: 'mono', style: 'font-size: 11.5px; line-height: 1.45; white-space: nowrap' }, [
         h('div', `↑ ${formatBytes(row.traffic_up)}`),
@@ -331,7 +336,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: '最后在线',
     key: 'last_seen',
-    width: 82,
+    minWidth: 82,
     render(row) {
       if (!row.last_seen) return '-'
       return h(
@@ -384,7 +389,8 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
       ])
     },
   },
-])
+]
+})
 
 const tableScrollX = computed(() =>
   columns.value.reduce((sum, col) => {
