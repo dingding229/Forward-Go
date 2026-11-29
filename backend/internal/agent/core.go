@@ -82,6 +82,7 @@ type worker struct {
 	done     chan struct{}
 	status   proto.Status
 	reuse    bool
+	legacy   *coreRecord
 	retiring atomic.Bool
 }
 type workerEvent struct {
@@ -96,6 +97,10 @@ func (a *agent) startWorker(spec coreSpec, adopted *coreProcess) *worker {
 		w.status.Status = "running"
 		w.core = adopted.rec.Core
 		w.reuse = adopted.rec.Reuse
+		if uid, err := processUID(adopted.rec.PID); err == nil && uid == 0 && a.scope.identity.uid != 0 {
+			legacy := adopted.rec
+			w.legacy = &legacy
+		}
 	}
 	go func() { defer close(w.done); a.supervise(ctx, w, adopted) }()
 	return w
@@ -245,11 +250,14 @@ func diagnosticPrefix(lower string) string {
 
 var coreVersionPattern = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`)
 
-func readCoreVersion(ctx context.Context, bin string) (string, error) {
+func readCoreVersion(ctx context.Context, bin string, ids ...coreIdentity) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--version")
-	cmd.Args[0] = filepath.Base(bin)
+	cmd, close, err := coreCommand(ctx, bin, "--version", ids...)
+	if err != nil {
+		return "", err
+	}
+	defer close()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("读取 fwd-core 版本失败: %w", err)
@@ -264,11 +272,34 @@ func parseCoreVersion(out []byte) (string, error) {
 	return "", fmt.Errorf("fwd-core 未返回可识别的版本号")
 }
 
-func coreSupportsReuse(ctx context.Context, bin string) bool {
+func coreSupportsReuse(ctx context.Context, bin string, ids ...coreIdentity) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	raw, err := exec.CommandContext(ctx, bin, "--capabilities").Output()
+	cmd, close, err := coreCommand(ctx, bin, "--capabilities", ids...)
+	if err != nil {
+		return false
+	}
+	defer close()
+	raw, err := cmd.Output()
 	return err == nil && strings.TrimSpace(string(raw)) == "reuse-port-v1"
+}
+
+// Execute version/capability probes without root or a readable update directory.
+// Use the already-open executable as FD 3; the static core needs no loader.
+func coreCommand(ctx context.Context, bin, arg string, ids ...coreIdentity) (*exec.Cmd, func(), error) {
+	f, err := os.Open(bin)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", arg)
+	cmd.Args[0] = filepath.Base(bin)
+	cmd.ExtraFiles = []*os.File{f}
+	var id coreIdentity
+	if len(ids) != 0 {
+		id = ids[0]
+	}
+	id.apply(cmd, false)
+	return cmd, func() { _ = f.Close() }, nil
 }
 
 func (s coreScope) launch(ctx context.Context, id int64, config []byte, running func()) (string, error) {
@@ -283,18 +314,36 @@ func (s coreScope) spawn(ctx context.Context, id int64, config []byte, listeners
 	var p coreProcess
 	var readyPath string
 	if listeners > 0 {
-		f, err := os.CreateTemp(filepath.Join(s.dir, "run"), ".ready-*")
+		f, err := os.CreateTemp(filepath.Join(s.dir, "ready"), ".ready-*")
 		if err != nil {
 			return p, 0, nil, err
 		}
 		readyPath = f.Name()
-		_ = f.Close()
 		defer os.Remove(readyPath)
+		if s.identity.uid != 0 {
+			if err := f.Chown(0, int(s.identity.gid)); err != nil {
+				f.Close()
+				return p, 0, nil, err
+			}
+			if err := f.Chmod(0620); err != nil {
+				f.Close()
+				return p, 0, nil, err
+			}
+		}
+		_ = f.Close()
 	}
 
 	path, logPath := s.config(id), s.log(id)
 	if err := atomicFile(path, config); err != nil {
 		return p, 0, nil, err
+	}
+	if s.identity.uid != 0 {
+		if err := os.Chown(path, 0, int(s.identity.gid)); err != nil {
+			return p, 0, nil, err
+		}
+		if err := os.Chmod(path, 0640); err != nil {
+			return p, 0, nil, err
+		}
 	}
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
@@ -308,11 +357,7 @@ func (s coreScope) spawn(ctx context.Context, id int64, config []byte, listeners
 	// systemctl kill defaults to signalling the whole service. Ignore the
 	// handoff signal in the forwarding process, including across exec.
 	cmd := exec.Command("/bin/sh", "-c", `trap '' USR2; exec "$@"`, "fwd-core-launch", s.bin, "-c", path)
-	for _, item := range os.Environ() {
-		if !strings.HasPrefix(item, "NODE_TOKEN=") && !strings.HasPrefix(item, "PANEL_URL=") && !strings.HasPrefix(item, "FWD_CORE_READY_FILE=") && !strings.HasPrefix(item, "FWD_CORE_REUSE_PORT=") {
-			cmd.Env = append(cmd.Env, item)
-		}
-	}
+	s.identity.apply(cmd, true)
 	if listeners > 0 {
 		cmd.Env = append(cmd.Env, "FWD_CORE_READY_FILE="+readyPath, "FWD_CORE_REUSE_PORT=1")
 	}

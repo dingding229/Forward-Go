@@ -36,6 +36,12 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "--configure-service":
+			if _, err := agent.ConfigureService(); err != nil {
+				slog.Error("配置被控服务加固失败", "error", err)
+				os.Exit(1)
+			}
+			return
 		case "--recover":
 			if err := agent.Recovery(); err != nil {
 				slog.Error("更新回滚检查失败", "error", err)

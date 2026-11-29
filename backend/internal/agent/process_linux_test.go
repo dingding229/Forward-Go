@@ -13,10 +13,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv("FWD_TEST_CHILD") == "yes" && len(os.Args) == 3 && os.Args[1] == "-c" {
-		_, _ = os.Stdout.WriteString("forwarding worker ready\n")
-		for {
-			time.Sleep(time.Second)
+	if filepath.Base(os.Args[0]) == "fwd-core" && len(os.Args) == 3 && os.Args[1] == "-c" {
+		if config, err := os.ReadFile(os.Args[2]); err == nil && string(config) == "test config" {
+			_, _ = os.Stdout.WriteString("forwarding worker ready\n")
+			for {
+				time.Sleep(time.Second)
+			}
 		}
 	}
 	os.Exit(m.Run())
@@ -61,7 +63,6 @@ func TestHandoffAndFalsePID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("FWD_TEST_CHILD", "yes")
 	t.Cleanup(func() {
 		if err := s.stopAll(); err != nil {
 			t.Error(err)

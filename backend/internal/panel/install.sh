@@ -25,6 +25,12 @@ if [[ ${1-} == --uninstall ]]; then
         tables=$(nft list tables)
         if grep -Fxq 'table inet fwd_agent' <<<"$tables"; then nft delete table inet fwd_agent; fi
     fi
+    rm -f -- /etc/systemd/system/fwd-agent.service.d/50-forward-go-hardening.conf
+    rmdir /etc/systemd/system/fwd-agent.service.d 2>/dev/null || true
+    if [[ -f $config/core-user.created ]]; then
+        if getent passwd fwd-core >/dev/null; then userdel fwd-core; fi
+        if getent group fwd-core >/dev/null; then groupdel fwd-core; fi
+    fi
     rm -f -- "$unit" "$cleanup" "$bin/$agent" "$bin/$core" "$bin/$agent.bak" "$bin/$core.bak"
     rm -rf -- "$config" "$state"
     systemctl daemon-reload
@@ -172,7 +178,10 @@ if ! cmp -s "$work/agent.env" "$config/agent.env"; then
     # different panel/token. An upgrade with identical credentials keeps them.
     rm -f -- "$state/state.json"
 fi
-rm -f -- "$bin/$agent.bak" "$bin/$core.bak" "$state/update/transaction.json"
+rm -f -- "$bin/$agent.bak" "$bin/$core.bak" "$state/bin/$agent.bak" "$state/bin/$core.bak" "$state/update/transaction.json"
+# Install via the historical path temporarily; the verified agent migrates
+# these files to its private update directory and restores the entry links.
+rm -f -- "$bin/$agent" "$bin/$core"
 install -m 0755 -- "$work/$agent" "$bin/$agent"
 install -m 0755 -- "$work/$core" "$bin/$core"
 install -m 0600 -- "$work/agent.env" "$config/agent.env"
@@ -182,6 +191,7 @@ if (( legacy == 0 )); then
 else
     rm -f -- "$cleanup"
 fi
+"$bin/$agent" --configure-service
 systemctl daemon-reload
 systemctl enable --now "$service"
 printf 'fwd-agent 已安装或升级\n'

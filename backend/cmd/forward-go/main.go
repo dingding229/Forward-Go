@@ -27,6 +27,9 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 || len(args) == 1 && args[0] == "panel" {
+		if err := panel.DropPrivileges(); err != nil {
+			return err
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return panel.Run(ctx, version, agentVersion)
@@ -58,6 +61,9 @@ func run(args []string) error {
 			return err
 		}
 		*pw = string(b)
+	}
+	if err := panel.DropPrivileges(); err != nil {
+		return err
 	}
 	if err := panel.ResetPassword(*pw); err != nil {
 		return err

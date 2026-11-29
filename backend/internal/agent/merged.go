@@ -245,12 +245,24 @@ func (a *agent) ruleStatuses() []proto.Status {
 func (a *agent) oldCoreWorkers() []int64 {
 	var ids []int64
 	for id, w := range a.workers {
-		if w.core != a.coreHash {
+		if a.deferCoreMigration && w.legacy != nil {
+			continue
+		}
+		if w.core != a.coreHash || w.legacy != nil {
 			ids = append(ids, id)
 		}
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+func (a *agent) hasLegacyWorkers() bool {
+	for _, w := range a.workers {
+		if w.legacy != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *agent) adopt(want map[int64]coreSpec) error {

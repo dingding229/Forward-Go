@@ -31,20 +31,21 @@ type networkEvent struct {
 	disconnected bool
 }
 type agent struct {
-	dir, bin         string
-	version, baseURL string
-	updater          updateFiles
-	state            state
-	hasTable         bool
-	liveCounterShape string
-	scope            coreScope
-	coreHash         string
-	coreReuse        bool
-	workers          map[int64]*worker
-	work             chan workerEvent
-	sampler          sampler
-	conns            *connCollector
-	agentLog         *logbuf.Ring[logbuf.Entry]
+	dir, bin           string
+	version, baseURL   string
+	updater            updateFiles
+	state              state
+	hasTable           bool
+	liveCounterShape   string
+	scope              coreScope
+	coreHash           string
+	coreReuse          bool
+	deferCoreMigration bool
+	workers            map[int64]*worker
+	work               chan workerEvent
+	sampler            sampler
+	conns              *connCollector
+	agentLog           *logbuf.Ring[logbuf.Entry]
 }
 
 func getEnv(key, defaultValue string) string {
@@ -93,32 +94,33 @@ func Run(ctx context.Context, version string) (err error) {
 	if err != nil {
 		return err
 	}
-	_, err = readCoreVersion(ctx, bin)
-	if err != nil {
-		return err
-	}
 	a := &agent{conns: newConnCollector(), agentLog: agentLog, dir: getEnv("DATA_DIR", defaultData), bin: bin, version: version, baseURL: os.Getenv("PANEL_URL"), workers: make(map[int64]*worker), work: make(chan workerEvent, 64)}
 	if a.scope, err = getCoreScope(a.dir, bin); err != nil {
 		return err
 	}
 	a.dir = a.scope.dir
-	a.coreReuse = coreSupportsReuse(ctx, bin)
+	// Adopt the old data plane on the first (old-unit) start. Rotate its
+	// listeners only after the second start has the new sandbox, so the
+	// replacements never retain the old capability bounding set.
+	a.deferCoreMigration = managedService(a.scope.cgroup) && !noNewPrivileges()
+	if os.Geteuid() == 0 {
+		if a.scope.identity, err = ensureCoreUser(); err != nil {
+			return err
+		}
+	}
+	coreVersion, err := readCoreVersion(ctx, bin, a.scope.identity)
+	if err != nil {
+		return err
+	}
+	a.coreReuse = coreSupportsReuse(ctx, bin, a.scope.identity)
 	if a.coreHash, err = fileSHA(bin); err != nil {
 		return err
 	}
 	if a.updater, err = updatePaths(a.dir, bin); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(a.dir, 0700); err != nil {
+	if err = a.scope.prepareDirs(); err != nil {
 		return err
-	}
-	if err = os.Chmod(a.dir, 0700); err != nil {
-		return err
-	}
-	for _, sub := range []string{"rules", "run", "logs"} {
-		if err = os.MkdirAll(filepath.Join(a.dir, sub), 0700); err != nil {
-			return err
-		}
 	}
 	lock, err := os.OpenFile(filepath.Join(a.dir, ".agent.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -156,13 +158,13 @@ func Run(ctx context.Context, version string) (err error) {
 	a.reconcile(false)
 	a.sampler.read()
 	host, _ := os.Hostname()
-	hello := proto.Hello{Version: version, UpgradeSupported: true, LogsSupported: true, MergedSupported: true, Hostname: host, Arch: runtime.GOARCH, Stream: a.state.Stream}
-	hello.CoreRolling = len(a.oldCoreWorkers()) > 0
+	hello := proto.Hello{Version: version, UpgradeSupported: true, LogsSupported: true, MergedSupported: true, Hostname: host, Arch: runtime.GOARCH, Stream: a.state.Stream, CoreVersion: coreVersion}
+	hello.CoreRolling = len(a.oldCoreWorkers()) > 0 || (a.deferCoreMigration && a.hasLegacyWorkers())
 	netCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	events := make(chan networkEvent, 32)
 	done := make(chan struct{})
-	go func() { defer close(done); connect(netCtx, endpoint, token, bin, hello, events) }()
+	go func() { defer close(done); connect(netCtx, endpoint, token, hello, events) }()
 	connDone := make(chan struct{})
 	go func() { defer close(connDone); a.conns.run(netCtx) }()
 	defer func() { cancel(); <-done; <-connDone }()
@@ -181,7 +183,7 @@ func Run(ctx context.Context, version string) (err error) {
 	}
 	return err
 }
-func connect(ctx context.Context, endpoint, token, bin string, hello proto.Hello, events chan<- networkEvent) {
+func connect(ctx context.Context, endpoint, token string, hello proto.Hello, events chan<- networkEvent) {
 	headers := http.Header{"Authorization": []string{"Bearer " + token}}
 	dialer := websocket.Dialer{HandshakeTimeout: 6 * time.Second, Proxy: http.ProxyFromEnvironment}
 	delay := time.Second
@@ -190,7 +192,6 @@ func connect(ctx context.Context, endpoint, token, bin string, hello proto.Hello
 		c, resp, err := dialer.DialContext(ctx, endpoint, headers)
 		if err == nil {
 			watch := context.AfterFunc(ctx, func() { c.Close() })
-			hello.CoreVersion, _ = readCoreVersion(ctx, bin)
 			err = serveLink(ctx, c, hello, events)
 			watch()
 			c.Close()
@@ -306,10 +307,25 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 			if previous == nil {
 				continue
 			}
+			var finish func(bool)
+			if previous.legacy != nil {
+				if !previous.reuse || !a.coreReuse {
+					slog.Warn("旧内核不支持无缝切换 UID；保持现有转发，等规则自然重启", "worker", id)
+					continue
+				}
+				var err error
+				if finish, err = a.moveLegacyListeners(previous); err != nil {
+					slog.Warn("不能无缝切换旧监听属主；保持现有转发", "worker", id, "error", err)
+					continue
+				}
+			}
 			if previous.reuse && a.coreReuse {
 				previous.retiring.Store(true)
 				p, _, _, err := a.scope.spawn(ctx, id, previous.spec.config, previous.spec.listeners)
 				if err != nil {
+					if finish != nil {
+						finish(false)
+					}
 					previous.retiring.Store(false)
 					coreFailed = true
 					slog.Warn("候选内核未就绪，保留旧转发", "worker", id, "error", err)
@@ -319,6 +335,9 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 					default:
 					}
 					continue
+				}
+				if finish != nil {
+					finish(true)
 				}
 				previous.cancel(nil)
 				<-previous.done
@@ -373,6 +392,7 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 			advanceCore()
 		}
 	}
+	checkHardening := os.Geteuid() == 0 && managedService(a.scope.cgroup)
 	for {
 		select {
 		case <-ctx.Done():
@@ -491,7 +511,7 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 				}
 				busy = true
 				sendUpgrade("downloading", "")
-				go func() { jobs <- stageUpdate(ctx, a.updater, a.baseURL, a.version, u) }()
+				go func() { jobs <- stageUpdate(ctx, a.updater, a.baseURL, a.version, u, a.scope.identity) }()
 			case "ack":
 				if active != e.conn {
 					continue
@@ -528,6 +548,17 @@ func (a *agent) loop(ctx context.Context, events <-chan networkEvent) error {
 			if active != nil && time.Since(boot) >= 60*time.Second && !busy {
 				if m, err := a.updater.read(); err == nil && m.Phase == "installed" && m.Target == a.version {
 					a.updater.clear()
+				}
+			}
+			if checkHardening && !busy && coreWorker == nil {
+				if _, err := a.updater.read(); errors.Is(err, os.ErrNotExist) {
+					checkHardening = false
+					if changed, err := ConfigureService(); err != nil {
+						slog.Error("自动加固被控服务失败", "error", err)
+					} else if changed {
+						slog.Info("已加载被控服务加固配置，保留内核并交接")
+						return ErrHandoff
+					}
 				}
 			}
 			if err := a.collect(); err != nil {

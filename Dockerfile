@@ -42,8 +42,11 @@ RUN --mount=type=cache,id=forward-go-build,target=/root/.cache/go-build,sharing=
     go test -p 2 -count=1 -run '^TestEmbeddedDist$' -v ./web; \
     GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -p 2 -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.agentVersion=${AGENT_VERSION}" -o /out/forward-go ./cmd/forward-go
 
-FROM alpine:3.20
-RUN apk add --no-cache tzdata ca-certificates
+FROM alpine:3.24
+RUN apk add --no-cache tzdata ca-certificates \
+    && addgroup -S -g 10001 forward-go \
+    && adduser -S -D -H -u 10001 -G forward-go -s /sbin/nologin forward-go
+# The entrypoint migrates existing bind mounts, then permanently drops root.
 COPY --from=go-build /out/forward-go /usr/local/bin/forward-go
 COPY dist/agent/ /opt/agent/
 COPY CHANGELOG.md THIRD_PARTY_NOTICES.md /opt/forward-go/

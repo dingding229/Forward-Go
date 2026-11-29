@@ -31,7 +31,10 @@ type coreRecord struct {
 	Reuse  bool   `json:"reuse_port,omitempty"`
 }
 
-type coreScope struct{ dir, bin, cgroup, boot string }
+type coreScope struct {
+	dir, bin, cgroup, boot string
+	identity               coreIdentity
+}
 
 func getCoreScope(dir, bin string) (coreScope, error) {
 	dir, err := filepath.Abs(dir)
@@ -50,7 +53,7 @@ func getCoreScope(dir, bin string) (coreScope, error) {
 	if err != nil {
 		return coreScope{}, err
 	}
-	return coreScope{dir, bin, string(cg), strings.TrimSpace(string(boot))}, nil
+	return coreScope{dir: dir, bin: bin, cgroup: string(cg), boot: strings.TrimSpace(string(boot))}, nil
 }
 
 func (s coreScope) config(id int64) string {
@@ -90,7 +93,8 @@ func (s coreScope) owns(pid int) (int64, uint64, bool) {
 		return 0, 0, false
 	}
 	exe, err := os.Readlink(procPath(pid, "exe"))
-	if err != nil || strings.TrimSuffix(exe, " (deleted)") != s.bin {
+	path := strings.TrimSuffix(exe, " (deleted)")
+	if err != nil || (path != s.bin && !(s.bin == managedCore && path == defaultCore)) {
 		return 0, 0, false
 	}
 	start, err := processStart(pid)
@@ -103,7 +107,7 @@ func (s coreScope) owns(pid int) (int64, uint64, bool) {
 	}
 	argv, err := os.ReadFile(procPath(pid, "cmdline"))
 	args := strings.Split(string(argv), "\x00")
-	if err != nil || len(args) != 4 || args[3] != "" || (args[0] != filepath.Base(s.bin) && args[0] != s.bin) || args[1] != "-c" {
+	if err != nil || len(args) != 4 || args[3] != "" || (args[0] != filepath.Base(s.bin) && args[0] != path) || args[1] != "-c" {
 		return 0, 0, false
 	}
 	id, err := strconv.ParseInt(strings.TrimSuffix(filepath.Base(args[2]), ".toml"), 10, 64)

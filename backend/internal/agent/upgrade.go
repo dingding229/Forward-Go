@@ -44,7 +44,11 @@ func updatePaths(dir, core string) (updateFiles, error) {
 	return updateFiles{filepath.Join(dir, "update"), exe, core}, nil
 }
 func Recovery() error {
-	files, err := updatePaths(getEnv("DATA_DIR", "/var/lib/fwd-agent"), getEnv("CORE_BIN", "/usr/local/bin/fwd-core"))
+	core, err := filepath.EvalSymlinks(getEnv("CORE_BIN", defaultCore))
+	if err != nil {
+		return err
+	}
+	files, err := updatePaths(getEnv("DATA_DIR", defaultData), core)
 	if err != nil {
 		return err
 	}
@@ -241,7 +245,7 @@ func fetchUpdate(ctx context.Context, base, u *url.URL, digest string) ([]byte, 
 	}
 	return b, nil
 }
-func stageUpdate(ctx context.Context, p updateFiles, baseURL, current string, u proto.Upgrade) (out stagedUpdate) {
+func stageUpdate(ctx context.Context, p updateFiles, baseURL, current string, u proto.Upgrade, ids ...coreIdentity) (out stagedUpdate) {
 	out.job = u
 	out.err = func() error {
 		base, err := url.Parse(baseURL)
@@ -292,7 +296,7 @@ func stageUpdate(ctx context.Context, p updateFiles, baseURL, current string, u 
 		if err != nil || strings.TrimSpace(string(b)) != u.Version {
 			return errors.New("候选被控自检失败")
 		}
-		if _, err = readCoreVersion(ctx, filepath.Join(out.dir, "fwd-core")); err != nil {
+		if _, err = readCoreVersion(ctx, filepath.Join(out.dir, "fwd-core"), ids...); err != nil {
 			return errors.New("候选内核自检失败")
 		}
 		return nil
