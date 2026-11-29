@@ -39,7 +39,7 @@ func sign(priv ed25519.PrivateKey, msg []byte) []byte {
 
 func main() {
 	src, outRoot := os.Args[1], os.Args[2]
-	priv, err := seal.PrivateKey(os.Getenv("RELEASE_SIGNING_KEY"))
+	priv, err := seal.Seed(os.Getenv("RELEASE_SIGNING_KEY"))
 	must(err)
 
 	// 1. bad-sig: corrupt manifest signature
