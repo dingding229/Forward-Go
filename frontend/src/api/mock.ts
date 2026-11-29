@@ -511,6 +511,7 @@ export async function mockRequest<T>(path: string, options: RequestOptions = {})
     const body = options.body as Omit<RuleItem, 'id' | 'status' | 'status_msg' | 'traffic_up' | 'traffic_down' | 'created_at' | 'updated_at'>
     const item: RuleItem = {
       ...body,
+      conn_log: body.conn_log ?? true,
       id: nextRuleId++,
       status: body.enabled ? 'running' : 'stopped',
       status_msg: '',

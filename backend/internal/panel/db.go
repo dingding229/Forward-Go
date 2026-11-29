@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS rules (
  name TEXT NOT NULL, listen_port INTEGER NOT NULL CHECK(listen_port BETWEEN 1 AND 65535),
  listen_addr TEXT NOT NULL, remote TEXT NOT NULL, extra_remotes TEXT NOT NULL,
  balance TEXT NOT NULL, protocol TEXT NOT NULL, listen_transport TEXT NOT NULL, remote_transport TEXT NOT NULL,
- enabled INTEGER NOT NULL, conn_log INTEGER NOT NULL DEFAULT 0, health_check INTEGER NOT NULL DEFAULT 1, failover INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, status_msg TEXT NOT NULL DEFAULT '',
+ enabled INTEGER NOT NULL, conn_log INTEGER NOT NULL DEFAULT 1, health_check INTEGER NOT NULL DEFAULT 1, failover INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, status_msg TEXT NOT NULL DEFAULT '',
  traffic_up INTEGER NOT NULL DEFAULT 0, traffic_down INTEGER NOT NULL DEFAULT 0,
  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(node_id,listen_port)
 );
@@ -331,7 +331,22 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	if count == 0 {
-		if _, err = tx.Exec(`ALTER TABLE rules ADD COLUMN conn_log INTEGER NOT NULL DEFAULT 0`); err != nil {
+		if _, err = tx.Exec(`ALTER TABLE rules ADD COLUMN conn_log INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+	}
+	// Reserve the one-time upgrade and apply it in the same transaction. A
+	// fresh database records the marker too, before any rules can be created.
+	marker, err := tx.Exec(`INSERT INTO settings(key,value) VALUES('conn_log_default_on_v1','1') ON CONFLICT(key) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	inserted, err := marker.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if inserted != 0 {
+		if _, err = tx.Exec(`UPDATE rules SET conn_log=1 WHERE conn_log=0`); err != nil {
 			return err
 		}
 	}

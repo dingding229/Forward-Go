@@ -148,6 +148,7 @@ func (s *server) createRule(w http.ResponseWriter, req *http.Request) error {
 	}
 	r := rule{Enabled: true, Status: "pending", TargetsHealth: []targetHealth{}}
 	r.HealthCheck = true
+	r.ConnLog = true
 	r.ListenAddr = "0.0.0.0"
 	r.Protocol = "tcp"
 	in.apply(&r)

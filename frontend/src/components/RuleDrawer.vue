@@ -43,7 +43,7 @@ const form = reactive({
   listen_transport: '',
   remote_transport: '',
   enabled: true,
-  conn_log: false,
+  conn_log: true,
   health_check: true,
   failover: false,
 })
@@ -135,7 +135,7 @@ watch(
       form.listen_transport = ''
       form.remote_transport = ''
       form.enabled = true
-      form.conn_log = false
+      form.conn_log = true
       form.health_check = true
       form.failover = false
     }
@@ -350,7 +350,7 @@ async function handleSubmit() {
         <div class="switch-card">
           <div>
             <div class="switch-title">记录连接日志</div>
-            <div class="switch-desc">默认关闭。开启后会记录每个新连接的来源 IP，流量较大时单节点每秒最多上报 200 条。</div>
+            <div class="switch-desc">默认开启。记录每个新连接的来源 IP，可在「日志 → 连接日志」查看来源 IP 排行；流量较大时单节点每秒最多上报 200 条。</div>
           </div>
           <n-switch v-model:value="form.conn_log" />
         </div>

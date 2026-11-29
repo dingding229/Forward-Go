@@ -72,7 +72,7 @@ req `{"old_password":"...","new_password":"..."}` → `{"ok":true}`
   "listen_transport": "",
   "remote_transport": "",
   "enabled": true,
-  "conn_log": false,
+  "conn_log": true,
   "health_check": true,
   "failover": false,
   "targets_health": [],
@@ -88,6 +88,7 @@ req `{"old_password":"...","new_password":"..."}` → `{"ok":true}`
 - `remote` / `extra_remotes`：`host:port`，host 可以是 IPv4、`[IPv6]`、域名。
 - `balance`：空串或 fwd-core 支持的 `"roundrobin: 1, 1"` / `"iphash: 2, 1"` 等格式，仅在有 `extra_remotes` 时生效。
 - `protocol`：`tcp` | `udp` | `tcp+udp`。
+- `conn_log`：是否记录来源 IP 的连接明细。创建时省略默认 `true`，可显式设为 `false`；编辑时省略保留原值。
 - `listen_transport` / `remote_transport`：高级选项，原样写入 fwd-core 配置（如 `ws;host=example.com;path=/chat`、`tls;sni=example.com`），空则不写。
 - `status`：`running` | `stopped` | `error` | `pending`（已下发未确认）。`status_msg` 为错误信息（如端口占用、fwd-core 退出日志最后一行）。
 - `traffic_up`：客户端→节点（入站，nft input dport 计数）；`traffic_down`：节点→客户端（出站，nft output sport 计数）。
@@ -96,7 +97,7 @@ req `{"old_password":"...","new_password":"..."}` → `{"ok":true}`
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | /api/rules?node_id=1 | 列表，node_id 可选 |
-| POST | /api/rules | 创建，body 为 Rule 的可写字段（name, node_id, listen_port, listen_addr, remote, extra_remotes, balance, protocol, listen_transport, remote_transport, enabled） |
+| POST | /api/rules | 创建，body 为 Rule 的可写字段（name, node_id, listen_port, listen_addr, remote, extra_remotes, balance, protocol, listen_transport, remote_transport, enabled, conn_log） |
 | PUT | /api/rules/:id | 修改（node_id 不可改） |
 | DELETE | /api/rules/:id | 删除 |
 | POST | /api/rules/:id/toggle | 启停切换 → Rule |
@@ -201,7 +202,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
    "nodes":[{...含 token}],"rules":[...],"traffic_hourly":[...可选],"settings":{...}}
   ```
   不包含管理员密码哈希、JWT 密钥。需再次输入密码，因为备份含节点 token。
-- `POST /api/backup/import`（multipart，字段 `file`，外加 `password`）→ 校验格式与版本、所有字段按创建接口同样规则校验，**整体事务替换**节点、规则（和流量，若备份含有）。导入后在线 agent 用旧 token 的会被断开，重新按新数据连接；成功返回 `{"nodes":n,"rules":m}`。文件上限 50MB。
+- `POST /api/backup/import`（multipart，字段 `file`，外加 `password`）→ 校验格式与版本、所有字段按创建接口同样规则校验，**整体事务替换**节点、规则（和流量，若备份含有）。规则中的 `conn_log` 按备份值恢复；旧备份缺少此字段时默认开启。导入后在线 agent 用旧 token 的会被断开，重新按新数据连接；成功返回 `{"nodes":n,"rules":m}`。文件上限 50MB。
 - 设置页提供“导出备份”“导入恢复”（导入前二次确认，提示会覆盖现有数据）。
 
 ### 3.1 自动备份
@@ -256,8 +257,8 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - `GET /api/nodes/:id/logs?rule_id=&lines=200` → 同步等待最多 10 秒，节点离线返回 409 `节点离线`。
 
 ### 6.4 规则连接日志
-- 规则新增字段 `conn_log`（bool，默认 false），在规则表单中开关；开启后记录该规则每个新连接：`{ts, rule_id, proto, src_ip, src_port}`。
-- 采集方式由开发确定并在报告说明理由（候选：开启内核 info 级日志解析其连接日志行；或 nftables `ct state new` + 规则计数/日志；或 conntrack 事件）。要求：不影响转发性能，agent 单节点每秒最多上报 200 条，超出部分计数为 `dropped`。
+- 规则字段 `conn_log`（bool，默认 `true`）可在规则表单中关闭。升级时已有规则统一开启一次，节点重连后收到新配置；之后手动关闭的规则不会因面板重启再次开启。开启后记录新连接：`{ts, rule_id, proto, src_ip, src_port}`。
+- 被控异步读取内核 conntrack 新连接事件，不阻塞转发。每节点任意一秒最多采集 200 条，超过速率或队列上限的事件计入 `conns_dropped`。来源 IP 排行按连接次数统计，不统计按 IP 的流量。
 - agent 随 `report` 批量上报 `conns:[...]` 与本批次 `conns_dropped`；节点对象的 `conns_dropped` 是经过去重后的累计值。面板写表 `conn_logs`，默认保留 7 天（可配置），每条规则最多保留最近 10 万条。
 - `GET /api/logs/connections?node_id=&rule_id=&ip=&from=&to=&page=1&size=100` → `{"total","items":[{"ts","rule_id","rule_name","node_name","proto","src_ip","src_port"}]}`。
 - 前端提供按来源 IP 聚合视图：`GET /api/logs/connections/top-ips?rule_id=&range=24h` → `[{"ip","count","last_seen"}]`。

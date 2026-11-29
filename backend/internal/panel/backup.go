@@ -233,18 +233,22 @@ func (s *server) importBackup(w http.ResponseWriter, r *http.Request) error {
 			b.Rules[i].Protocol = "tcp+udp"
 		}
 	}
-	// Backups written before health checking default to the new rule defaults.
+	// Preserve explicitly stored booleans; older backups may omit these fields.
 	var fields struct {
 		Rules []struct {
 			HealthCheck *bool `json:"health_check"`
+			ConnLog     *bool `json:"conn_log"`
 		} `json:"rules"`
 	}
 	if err = json.Unmarshal(data, &fields); err != nil {
-		return bad("备份健康检查字段无效")
+		return bad("备份规则设置字段无效")
 	}
 	for i, v := range fields.Rules {
 		if v.HealthCheck == nil {
 			b.Rules[i].HealthCheck = true
+		}
+		if v.ConnLog == nil {
+			b.Rules[i].ConnLog = true
 		}
 	}
 	if err = validateBackup(b); err != nil {
