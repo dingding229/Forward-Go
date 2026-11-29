@@ -1,77 +1,101 @@
-name: T23c UI & dual-stack agents acceptance
+name: T23c post-release smoke & verify
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  ui-and-agents:
+  verify-release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: v2.4.0
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: docker/setup-buildx-action@v3
-      - name: 构建基线镜像、v2.4.0/v2.3.3 被控与 Playwright 环境
+      - name: 核对 Docker Hub 镜像索引（2.4.0 / 2.4 / latest 与 2.3）
+        run: |
+          set -euo pipefail
+          digest_of() { docker buildx imagetools inspect "dingding229/forward-go:$1" --format '{{json .Manifest.Digest}}' | tr -d '"'; }
+          d240=$(digest_of 2.4.0)
+          d24=$(digest_of 2.4)
+          dlat=$(digest_of latest)
+          d23=$(digest_of 2.3)
+          d233=$(digest_of 2.3.3)
+          echo "2.4.0=$d240"
+          echo "2.4=$d24"
+          echo "latest=$dlat"
+          echo "2.3=$d23"
+          echo "2.3.3=$d233"
+          test "$d240" = "$d24"
+          test "$d240" = "$dlat"
+          test "$d23" = "$d233"
+          test "$d240" != "$d23"
+          raw=$(docker buildx imagetools inspect dingding229/forward-go:2.4.0 --raw)
+          echo "$raw" | jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | index("linux/amd64") != null and index("linux/arm64") != null'
+      - name: 使用正式公钥离线验签 GitHub Release 面板升级包与清单
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sudo sh -c 'grep -Eq "^::1[[:space:]].*localhost" /etc/hosts || echo "::1 localhost" >> /etc/hosts'
-          getent ahosts localhost
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk >/dev/null
-          mkdir -p "$RUNNER_TEMP/t23-screens" "$RUNNER_TEMP/t23-browser" "$RUNNER_TEMP/t23-core/amd64" "$RUNNER_TEMP/t23-core/arm64" "$RUNNER_TEMP/t23-core/v233"
-          for arch in amd64 arm64; do
-            gh release download v2.3.3 --repo "$GITHUB_REPOSITORY" --pattern "fwd-core-linux-$arch" --dir "$RUNNER_TEMP/t23-core/$arch"
-          done
-          gh release download v2.3.3 --repo "$GITHUB_REPOSITORY" --pattern "fwd-agent-linux-amd64" --dir "$RUNNER_TEMP/t23-core/v233"
-          chmod 0755 "$RUNNER_TEMP/t23-core/v233/fwd-agent-linux-amd64"
+          mkdir -p "$RUNNER_TEMP/rel"
+          gh release download v2.4.0 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/rel"
+          ls -la "$RUNNER_TEMP/rel"
           cd backend
-          credentials=$(go run ./cmd/forward-go keygen)
-          key=$(sed -n 's/^public_key=//p' <<< "$credentials")
-          seed=$(sed -n 's/^private_seed=//p' <<< "$credentials")
-          echo "::add-mask::$seed"
-          mkdir -p ../dist/agent
-          for arch in amd64 arm64; do
-            mkdir -p "../dist/agent/$arch"
-            install -m 0755 "$RUNNER_TEMP/t23-core/$arch/fwd-core-linux-$arch" "../dist/agent/$arch/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=2.4.0 -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
-          done
-          printf '%s\n' "$key" > ../dist/agent/signing.pub
-          cp ../THIRD_PARTY_NOTICES.md ../dist/agent/
-          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version 2.4.0 -dir ../dist/agent -public ../dist/agent/signing.pub
-          unset seed
-          install -m 0755 ../dist/agent/amd64/fwd-agent "$RUNNER_TEMP/t23-core/fwd-agent-240"
-          install -m 0755 ../dist/agent/amd64/fwd-core "$RUNNER_TEMP/t23-core/fwd-core-240"
-          cd ..
-          docker buildx build --progress plain --load --platform linux/amd64 --build-arg VERSION=2.4.0 --build-arg AGENT_VERSION=2.4.0 --tag forward-go-t23c:base .
-          cd "$RUNNER_TEMP/t23-browser"
-          npm install --no-audit --no-fund --save-exact playwright@1.56.1 >/dev/null
-          npx --no-install playwright install chromium >/dev/null
-      - name: 节点双栈与 v2.3.3 旧被控兼容 + 1280/1440/1920/375 布局验收截图
+          mkdir -p cmd/verify-rel
+          cat > cmd/verify-rel/main.go <<'GO'
+          package main
+          import (
+            "fmt"
+            "os"
+            "path/filepath"
+            "forward-go/internal/panelupdate"
+            "forward-go/internal/seal"
+          )
+          func must(err error) { if err != nil { panic(err) } }
+          func main() {
+            pub, err := os.ReadFile(os.Args[1]); must(err)
+            keys, err := seal.ParseKeys(string(pub)); must(err)
+            dir := os.Args[2]
+            raw, err := os.ReadFile(filepath.Join(dir, panelupdate.ManifestName)); must(err)
+            sig, err := os.ReadFile(filepath.Join(dir, panelupdate.SignatureName)); must(err)
+            for _, arch := range []string{"amd64", "arm64"} {
+              a, err := panelupdate.VerifyManifest(keys, raw, sig, "2.4.0", arch); must(err)
+              psig, err := os.ReadFile(filepath.Join(dir, a.Name+".sig")); must(err)
+              must(panelupdate.VerifyPackageSignature(keys, psig, "2.4.0", arch, a))
+              pkg, err := os.ReadFile(filepath.Join(dir, a.Name)); must(err)
+              must(panelupdate.VerifyArchive(pkg, a))
+              fmt.Printf("[OK] verified %s (%s, %d bytes)\n", a.Name, arch, a.Size)
+            }
+          }
+          GO
+          go run ./cmd/verify-rel ../release/signing.pub "$RUNNER_TEMP/rel"
+          rm -rf cmd/verify-rel
+      - name: 拉取正式 2.4.0 镜像全新启动并实测 GitHub 检查更新
         run: |
-          cp .github/acceptance/ui_and_agents.mjs "$RUNNER_TEMP/t23-browser/"
-          cd "$RUNNER_TEMP/t23-browser"
-          node ui_and_agents.mjs
-      - name: 上传无凭据的验收截图与结果
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: T23c-双栈与多宽度截图验收
-          path: ${{ runner.temp }}/t23-screens/
-          retention-days: 7
-          if-no-files-found: warn
-      - name: 清理容器、镜像与临时目录
-        if: always()
-        run: |
-          docker rm -f forward-go-t23c-ui >/dev/null 2>&1 || true
-          docker image rm forward-go-t23c:base >/dev/null 2>&1 || true
-          sudo rm -rf "$RUNNER_TEMP"/t23-* "$RUNNER_TEMP"/agent-* 2>/dev/null || true
+          set -euo pipefail
+          data="$RUNNER_TEMP/smoke-data"
+          mkdir -p "$data"
+          docker pull dingding229/forward-go:2.4.0
+          docker run --detach --name fg-smoke-240 --network host --memory 1g --cpus 2 \
+            -e LISTEN=127.0.0.1:18628 -e PANEL_URL=http://127.0.0.1:18628 -e CHECK_UPDATE=false \
+            -v "$data:/var/lib/forward-go" dingding229/forward-go:2.4.0
+          trap 'docker rm -f fg-smoke-240 >/dev/null 2>&1 || true; sudo rm -rf "$data" 2>/dev/null || true' EXIT
+          for _ in {1..40}; do curl -fsS http://127.0.0.1:18628/api/auth/status >/dev/null 2>&1 && break; sleep 0.25; done
+          setup=$(docker logs --tail 30 fg-smoke-240 2>&1 | sed -nE 's/.*首次注册密钥:[[:space:]]*([a-f0-9]{32}).*/\1/p' | head -1)
+          test -n "$setup"
+          echo "::add-mask::$setup"
+          token=$(curl -fsS -X POST http://127.0.0.1:18628/api/auth/register -H 'Content-Type: application/json' \
+            -d "{\"setup_key\":\"$setup\",\"username\":\"smoke\",\"password\":\"$(openssl rand -hex 20)\"}" | jq -r '.token')
+          test -n "$token" && test "$token" != "null"
+          echo "::add-mask::$token"
+          info=$(curl -fsS http://127.0.0.1:18628/api/system/info -H "Authorization: Bearer $token")
+          echo "info=$info"
+          echo "$info" | jq -e '.version == "2.4.0"'
+          chk=$(curl -fsS -X POST http://127.0.0.1:18628/api/system/update/check -H "Authorization: Bearer $token")
+          echo "check=$chk"
+          echo "$chk" | jq -e '.current == "2.4.0" and .latest == "2.4.0" and .available == false'
+          echo "[OK] 2.4.0 official image smoke & real GitHub update check passed"
