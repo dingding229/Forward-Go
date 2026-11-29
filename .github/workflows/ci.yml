@@ -57,8 +57,7 @@ jobs:
           )
           func must(err error) { if err != nil { panic(err) } }
           func main() {
-            pub, err := os.ReadFile(os.Args[1]); must(err)
-            keys, err := seal.ParseKeys(string(pub)); must(err)
+            keys, err := seal.ParseKeys(os.Args[1]); must(err)
             dir := os.Args[2]
             raw, err := os.ReadFile(filepath.Join(dir, panelupdate.ManifestName)); must(err)
             sig, err := os.ReadFile(filepath.Join(dir, panelupdate.SignatureName)); must(err)
@@ -72,7 +71,8 @@ jobs:
             }
           }
           GO
-          go run ./cmd/verify-rel ../release/signing.pub "$RUNNER_TEMP/rel"
+          keys=$(awk 'NF && $1 !~ /^#/ {print $1}' ../release/signing.pub | paste -sd, -)
+          go run ./cmd/verify-rel "$keys" "$RUNNER_TEMP/rel"
           rm -rf cmd/verify-rel
       - name: 拉取正式 2.4.0 镜像全新启动并实测 GitHub 检查更新
         run: |
