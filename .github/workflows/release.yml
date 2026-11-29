@@ -154,4 +154,5 @@ jobs:
               cp "dist/agent/$arch/$tool.sig" "$out/$tool-linux-$arch.sig"
             done
           done
-          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file /tmp/forward-go-release-notes.md dist/agent/checksums.txt "$out"/*
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Forward-Go $GITHUB_REF_NAME" \
+            --notes-file /tmp/forward-go-release-notes.md dist/agent/checksums.txt "$out"/*
