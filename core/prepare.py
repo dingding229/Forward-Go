@@ -1,6 +1,8 @@
 """Apply checked, reproducible edits to the pinned upstream snapshot."""
 from pathlib import Path
+from hashlib import sha256
 import re
+import subprocess
 
 upstream = 're' + 'alm'
 for path in sorted(Path('.').rglob('*'), key=lambda p: len(p.parts), reverse=True):
@@ -36,6 +38,12 @@ for suffix in ('io', 'syscall', 'hook', 'lb'):
     blocks = [re.sub(rf'"{name} [^"\n]+ \(registry\+[^"\n]+\)"', f'"{name}"', block) for block in blocks]
 core_manifest.write_text(text)
 lock.write_text('[[package]]'.join(blocks))
+# The pinned prepared lock receives the audited dependency upgrades before
+# either building an artifact or scanning dependencies.
+if sha256(lock.read_bytes()).hexdigest() != "c828b91716617ac1a0dedab5daef161d97b90355d5aa00088e3f0b5a3a15b217":
+    raise SystemExit("prepared dependency lock does not match the audited input")
+subprocess.run(["patch", "--batch", "--fuzz=0", str(lock),
+                str(Path(__file__).with_name("prepared-lock.patch").resolve())], check=True)
 
 edit('Cargo.toml', '[[bin]]\nname = "fwdengine"', '[[bin]]\nname = "fwd-core"')
 edit('Cargo.toml', 'panic = "unwind"', 'panic = "abort"')

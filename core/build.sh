@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-arch=${1:?usage: core/build.sh ARCH OUT_DIR}
+arch=${1:?usage: core/build.sh ARCH OUT_DIR or --prepare OUT_DIR}
 out=${2:?output directory required}
 case "$arch" in
     amd64) target=x86_64-unknown-linux-musl ;;
     arm64) target=aarch64-unknown-linux-musl ;;
+    --prepare) ;;
     *) exit 2 ;;
 esac
 out=$(mkdir -p "$out" && cd "$out" && pwd)
@@ -19,6 +20,10 @@ mkdir "$work/src"
 tar -xzf "$archive" -C "$work/src" --strip-components=1
 cd "$work/src"
 python3 "$patch"
+if [[ $arch == --prepare ]]; then
+    install -m 0644 Cargo.lock "$out/Cargo.lock"
+    exit 0
+fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
 export RUSTFLAGS="--remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo -C target-feature=+crt-static"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"

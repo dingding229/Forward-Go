@@ -49,6 +49,76 @@ jobs:
           for p in design docs/tasks docs/PLAN.md docs/API-v2.md .env; do
             if [ -n "$(git ls-files -- "$p")" ]; then echo "private path tracked: $p"; exit 1; fi
           done
+  rust-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Audit prepared lockfile and enforce remediation policy
+        run: |
+          core/build.sh --prepare "$RUNNER_TEMP/core-audit"
+          python3 -m venv "$RUNNER_TEMP/cvss"
+          "$RUNNER_TEMP/cvss/bin/pip" install 'cvss==3.6'
+          rc=0
+          cargo audit --no-yanked --json --file "$RUNNER_TEMP/core-audit/Cargo.lock" > "$RUNNER_TEMP/rust-advisories.json" || rc=$?
+          test "$rc" -le 1
+          "$RUNNER_TEMP/cvss/bin/python" core/audit-policy.py "$RUNNER_TEMP/rust-advisories.json" core/audit-ignore.txt
+  image-audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            asset: Linux-64bit
+            sha: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            asset: Linux-ARM64
+            sha: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+    runs-on: ${{ matrix.runner }}
+    needs: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-amd64
+          path: dist/agent/amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-arm64
+          path: dist/agent/arm64
+      - name: Build production-layout image with ephemeral CI signing key
+        run: |
+          cd backend
+          credentials=$(go run ./cmd/forward-go keygen)
+          key=$(sed -n 's/^public_key=//p' <<<"$credentials")
+          seed=$(sed -n 's/^private_seed=//p' <<<"$credentials")
+          echo "::add-mask::$seed"
+          printf '%s\n' "$key" > ../dist/agent/signing.pub
+          printf '%s\n' official > ../dist/agent/trust-profile
+          for arch in amd64 arm64; do
+            chmod 0755 "../dist/agent/$arch/fwd-core"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=2.0.1 -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
+          done
+          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -mode official -version 2.0.1 -dir ../dist/agent -public ../dist/agent/signing.pub
+          cd ..
+          cp THIRD_PARTY_NOTICES.md dist/agent/
+          docker build --platform 'linux/${{ matrix.arch }}' --tag forward-go-audit:ci .
+      - name: Scan image with pinned Trivy
+        run: |
+          url='https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_${{ matrix.asset }}.tar.gz'
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/trivy.tgz"
+          printf '%s  %s\n' '${{ matrix.sha }}' "$RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 0 forward-go-audit:ci
+          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore --exit-code 1 forward-go-audit:ci
   core:
     strategy:
       fail-fast: false
@@ -79,7 +149,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cache/forward-go-core
-          key: core-${{ matrix.arch }}-${{ hashFiles('core/build.sh', 'core/prepare.py') }}
+          key: core-${{ matrix.arch }}-${{ hashFiles('core/build.sh', 'core/prepare.py', 'core/prepared-lock.patch') }}
       - run: core/build.sh '${{ matrix.arch }}' 'out/${{ matrix.arch }}'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/forward-go-target

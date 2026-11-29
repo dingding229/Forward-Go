@@ -1,0 +1,211 @@
+--- Cargo.lock
++++ Cargo.lock
+@@ -606 +606 @@
+-version = "1.2.2"
++version = "1.2.3"
+@@ -608 +608 @@
+-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
++checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+@@ -707,0 +708,75 @@
++name = "fwdengine"
++version = "2.9.6"
++dependencies = [
++ "cfg-if",
++ "chrono",
++ "clap",
++ "env_logger",
++ "fern",
++ "futures",
++ "fwdengine_core",
++ "jemallocator",
++ "log",
++ "mimalloc",
++ "mmap-allocator",
++ "serde",
++ "serde_json",
++ "tokio",
++ "toml",
++ "walkdir",
++]
++
++[[package]]
++name = "fwdengine_core"
++version = "0.5.1"
++dependencies = [
++ "bytes",
++ "env_logger",
++ "futures",
++ "fwdengine_hook",
++ "fwdengine_io",
++ "fwdengine_lb",
++ "fwdengine_syscall",
++ "hickory-resolver",
++ "kaminari",
++ "log",
++ "once_cell",
++ "pin-project",
++ "proxy-protocol",
++ "tokio",
++]
++
++[[package]]
++name = "fwdengine_hook"
++version = "0.1.5"
++dependencies = [
++ "libloading 0.9.0",
++ "once_cell",
++]
++
++[[package]]
++name = "fwdengine_io"
++version = "0.5.4"
++dependencies = [
++ "libc",
++ "socket2",
++ "tokio",
++]
++
++[[package]]
++name = "fwdengine_lb"
++version = "0.1.1"
++dependencies = [
++ "average",
++]
++
++[[package]]
++name = "fwdengine_syscall"
++version = "0.1.11"
++dependencies = [
++ "daemonize",
++ "libc",
++ "socket2",
++]
++
++[[package]]
+@@ -744 +819 @@
+-version = "0.26.1"
++version = "0.26.2"
+@@ -746 +821 @@
+-checksum = "e2295ed2f9c31e471e1428a8f88a3f0e1f4b27c15049592138d1eebe9c35b183"
++checksum = "084e7bd6a377435d568f652153e571b50970d7ccc1d1eeec0519f834632287e1"
+@@ -768 +843 @@
+-version = "0.26.1"
++version = "0.26.2"
+@@ -770 +845 @@
+-checksum = "0bab31817bfb44672a252e97fe81cd0c18d1b2cf892108922f6818820df8c643"
++checksum = "7e2da0694c15b44c6f68a6b05e0233617008c54080e31d6eb848d858a9c5b38d"
+@@ -788 +863 @@
+-version = "0.26.1"
++version = "0.26.2"
+@@ -790 +865 @@
+-checksum = "f0d58d28879ceecde6607729660c2667a081ccdc082e082675042793960f178c"
++checksum = "0e4f9f4603319422d482738f3f6fe5aac03157fdbfed1cd85a3ff45adb09072f"
+@@ -1555,75 +1629,0 @@
+-name = "fwdengine"
+-version = "2.9.6"
+-dependencies = [
+- "cfg-if",
+- "chrono",
+- "clap",
+- "env_logger",
+- "fern",
+- "futures",
+- "jemallocator",
+- "log",
+- "mimalloc",
+- "mmap-allocator",
+- "fwdengine_core",
+- "serde",
+- "serde_json",
+- "tokio",
+- "toml",
+- "walkdir",
+-]
+-
+-[[package]]
+-name = "fwdengine_core"
+-version = "0.5.1"
+-dependencies = [
+- "bytes",
+- "env_logger",
+- "futures",
+- "hickory-resolver",
+- "kaminari",
+- "log",
+- "once_cell",
+- "pin-project",
+- "proxy-protocol",
+- "fwdengine_hook",
+- "fwdengine_io",
+- "fwdengine_lb",
+- "fwdengine_syscall",
+- "tokio",
+-]
+-
+-[[package]]
+-name = "fwdengine_hook"
+-version = "0.1.5"
+-dependencies = [
+- "libloading 0.9.0",
+- "once_cell",
+-]
+-
+-[[package]]
+-name = "fwdengine_io"
+-version = "0.5.4"
+-dependencies = [
+- "libc",
+- "socket2",
+- "tokio",
+-]
+-
+-[[package]]
+-name = "fwdengine_lb"
+-version = "0.1.1"
+-dependencies = [
+- "average",
+-]
+-
+-[[package]]
+-name = "fwdengine_syscall"
+-version = "0.1.11"
+-dependencies = [
+- "daemonize",
+- "libc",
+- "socket2",
+-]
+-
+-[[package]]
+@@ -1713 +1713 @@
+-version = "0.23.43"
++version = "0.23.46"
+@@ -1715 +1715 @@
+-checksum = "0283386ce02abc0151e1761d08802dfe86c173b0b494af5cbc086574e453da06"
++checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+@@ -1746 +1746 @@
+-version = "0.103.15"
++version = "0.103.16"
+@@ -1748 +1748 @@
+-checksum = "f3c3cf1d8b1e7d4927e2d154c3fcb02979afb9939629c62cd9048d4f07b60ac2"
++checksum = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
+@@ -2083 +2083 @@
+-version = "1.53.1"
++version = "1.53.3"
+@@ -2085 +2085 @@
+-checksum = "202caea871b69668250d242070849eb495be178ed697a3e98aebce5bc81a0bed"
++checksum = "ce3335fa71841cda333a58d7615b03901380ecf09d59b3296d21f8bbac0dde4e"
+@@ -2201 +2201 @@
+-version = "2.5.8"
++version = "2.5.9"
+@@ -2203 +2203 @@
+-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
++checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+@@ -2297 +2297 @@
+-version = "1.0.9"
++version = "1.0.10"
+@@ -2299 +2299 @@
+-checksum = "7dcd9d09a39985f5344844e66b0c530a33843579125f23e21e9f0f220850f22a"
++checksum = "1c1c8e20c8a38fc7d65abfe74eb7280e4aa667e8eec8bc84996d2874810748d9"
+@@ -2316 +2316 @@
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
