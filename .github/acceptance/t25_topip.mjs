@@ -73,10 +73,15 @@ try {
         localStorage.setItem('fg_panel_token', token);
         localStorage.setItem('fg_panel_expires', String(expires_at));
       }, auth);
-      await page.route('**/api/logs/connections**', route => route.fulfill({
+      await page.route('**/api/logs/connections/top-ips**', route => route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(connPayload),
+        body: JSON.stringify(connPayload.top_ips),
+      }));
+      await page.route('**/api/logs/connections?*', route => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ total: connPayload.total, items: connPayload.items }),
       }));
       await page.goto(host + '/logs?tab=connections');
       await page.locator('.ip-count', { hasText: '22,757 次' }).waitFor({ timeout: 15000 });
