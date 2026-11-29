@@ -705,8 +705,10 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
           <div v-if="topIps.length > 0">
             <div v-for="item in topIps" :key="item.ip" class="ip-item">
               <div class="ip-top">
-                <IpDetails :ip="item.ip" :geo="item.ip_geo" />
-                <span class="mono" style="color: var(--fg-primary); font-weight: 600">{{ item.count }} 次</span>
+                <div class="ip-info">
+                  <IpDetails :ip="item.ip" :geo="item.ip_geo" />
+                </div>
+                <span class="mono ip-count">{{ item.count.toLocaleString('en-US') }} 次</span>
               </div>
               <div class="ip-bar">
                 <i :style="{ width: `${Math.max(6, Math.round((item.count / maxIpCount) * 100))}%` }" />
@@ -920,6 +922,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
   border-radius: 10px;
   padding: 14px;
   background: var(--fg-surface-2);
+  min-width: 0;
 }
 
 .top-ip-head {
@@ -946,7 +949,22 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 .ip-top {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
   font-size: 12.5px;
+}
+
+.ip-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.ip-count {
+  color: var(--fg-primary);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: 8px;
 }
 
 .ip-bar {
