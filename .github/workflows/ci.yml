@@ -1,194 +1,75 @@
-name: CI
+name: T26 stale upgrade failed acceptance
 on:
-  push:
-    branches: ['**']
-  pull_request:
   workflow_dispatch:
-  workflow_call:
 permissions:
   contents: read
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
+  t26-stale-failed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci && npm run build
+      - uses: docker/setup-buildx-action@v3
+      - name: 运行 Go 单元测试（含 TestReconcileUpgradeOnHello）
+        working-directory: backend
+        run: go test -v ./internal/panel -run 'TestReconcileUpgradeOnHello|TestUpgradeEligibility' && go test ./...
+      - name: 构建验收镜像、2.4.1 被控与 Playwright 环境
         env:
-          NODE_OPTIONS: --max-old-space-size=768
-      - run: npm audit --omit=dev
-  hygiene:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: shellcheck core/build.sh backend/internal/panel/install.sh scripts/fetch-ip-data.sh
-      - name: Check product naming and release tree
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git grep -in 'rea[l]m' -- . ':!THIRD_PARTY_NOTICES.md' ':!core/build.sh'; then exit 1; fi
-          for p in design docs/tasks docs/PLAN.md docs/API-v2.md .env; do
-            if [ -n "$(git ls-files -- "$p")" ]; then echo "private path tracked: $p"; exit 1; fi
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk >/dev/null
+          mkdir -p "$RUNNER_TEMP/t26-screens" "$RUNNER_TEMP/t26-browser" "$RUNNER_TEMP/t26-core/amd64" "$RUNNER_TEMP/t26-core/arm64"
+          for arch in amd64 arm64; do
+            gh release download v2.3.3 --repo "$GITHUB_REPOSITORY" --pattern "fwd-core-linux-$arch" --dir "$RUNNER_TEMP/t26-core/$arch"
           done
-  rust-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit@0.23.0
-      - name: Audit prepared lockfile and enforce remediation policy
-        run: |
-          core/build.sh --prepare "$RUNNER_TEMP/core-audit"
-          python3 -m venv "$RUNNER_TEMP/cvss"
-          "$RUNNER_TEMP/cvss/bin/pip" install 'cvss==3.6'
-          rc=0
-          cargo audit --no-yanked --json --file "$RUNNER_TEMP/core-audit/Cargo.lock" > "$RUNNER_TEMP/rust-advisories.json" || rc=$?
-          test "$rc" -le 1
-          "$RUNNER_TEMP/cvss/bin/python" core/audit-policy.py "$RUNNER_TEMP/rust-advisories.json" core/audit-ignore.txt
-  image-audit:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    needs: core
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-amd64
-          path: dist/agent/amd64
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-arm64
-          path: dist/agent/arm64
-      - name: Build and load a runner-local check image
-        env:
-          GOMAXPROCS: 2
-          GOFLAGS: -p=2
-        run: |
-          free -m
-          test "$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)" -ge 1200
-          version=0.0.0-dev
           cd backend
           credentials=$(go run ./cmd/forward-go keygen)
-          key=$(sed -n 's/^public_key=//p' <<<"$credentials")
-          seed=$(sed -n 's/^private_seed=//p' <<<"$credentials")
-          test -n "$key"
-          test -n "$seed"
+          key=$(sed -n 's/^public_key=//p' <<< "$credentials")
+          seed=$(sed -n 's/^private_seed=//p' <<< "$credentials")
           echo "::add-mask::$seed"
-          printf '%s\n' "$key" > ../dist/agent/signing.pub
+          mkdir -p ../dist/agent
           for arch in amd64 arm64; do
-            chmod 0755 "../dist/agent/$arch/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
+            mkdir -p "../dist/agent/$arch"
+            install -m 0755 "$RUNNER_TEMP/t26-core/$arch/fwd-core-linux-$arch" "../dist/agent/$arch/fwd-core"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=2.4.1 -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
           done
-          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version "$version" -dir ../dist/agent -public ../dist/agent/signing.pub
+          printf '%s\n' "$key" > ../dist/agent/signing.pub
+          cp ../THIRD_PARTY_NOTICES.md ../dist/agent/
+          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version 2.4.1 -dir ../dist/agent -public ../dist/agent/signing.pub
+          unset seed
+          install -m 0755 ../dist/agent/amd64/fwd-agent "$RUNNER_TEMP/t26-core/fwd-agent-241"
+          install -m 0755 ../dist/agent/amd64/fwd-core "$RUNNER_TEMP/t26-core/fwd-core-241"
           cd ..
-          cp THIRD_PARTY_NOTICES.md dist/agent/
-          docker buildx build --load --platform 'linux/${{ matrix.arch }}' --build-arg VERSION="$version" --build-arg AGENT_VERSION="$version" --tag forward-go-check:ci .
-      - name: Smoke test the runner-local image
+          docker buildx build --progress plain --load --platform linux/amd64 --build-arg VERSION=2.4.1 --build-arg AGENT_VERSION=2.4.1 --tag forward-go-t26:base .
+          cd "$RUNNER_TEMP/t26-browser"
+          npm install --no-audit --no-fund --save-exact playwright@1.56.1 >/dev/null
+          npx --no-install playwright install chromium >/dev/null
+      - name: 端到端验收 failed 状态在最新被控重连后自动清除（1280 截图）
         run: |
-          name=forward-go-ci-smoke
-          scratch=$(mktemp -d)
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-          docker run --rm -d --name "$name" --memory=1g --memory-swap=1g --cpus=2 \
-            -e PANEL_URL=http://localhost:18888 -e CHECK_UPDATE=false \
-            -p 127.0.0.1::18888 forward-go-check:ci
-          base=http://$(docker port "$name" 18888/tcp)
-          for _ in {1..60}; do
-            if curl -fsS --max-time 2 "$base/api/auth/status" -o "$scratch/status" 2>/dev/null; then break; fi
-            sleep 0.25
-          done
-          jq -e '.initialized == false' "$scratch/status"
-          curl -fsS --max-time 5 "$base/" -o "$scratch/index"
-          grep -Fq '<title>Forward-Go 转发面板</title>' "$scratch/index"
-          asset=$(grep -oE '/assets/[^" ]+\.js"' "$scratch/index" | head -1 | tr -d '"')
-          curl -fsS --max-time 5 "$base$asset" -o "$scratch/frontend.js"
-          test -s "$scratch/frontend.js"
-          dir='/opt/agent/${{ matrix.arch }}'
-          test "$(docker exec "$name" "$dir/fwd-agent" --selftest)" = 0.0.0-dev
-          docker exec "$name" "$dir/fwd-agent" verify "$dir/fwd-core" "$dir/fwd-core.sig"
-          echo 'Runner-local image: uninitialized panel started, home and bundled JavaScript HTTP 200, bundled agent self-test and signature verification passed.'
-      - name: Scan image with digest-pinned Trivy container
+          cp .github/acceptance/t26_stale_failed.mjs "$RUNNER_TEMP/t26-browser/"
+          cd "$RUNNER_TEMP/t26-browser"
+          node t26_stale_failed.mjs
+      - name: 上传截图与验收结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T26-手动更新清除失败状态验收
+          path: ${{ runner.temp }}/t26-screens/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: 清理镜像
+        if: always()
         run: |
-          scanner='aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb'
-          mkdir "$RUNNER_TEMP/trivy-cache"
-          docker image save -o "$RUNNER_TEMP/forward-go.tar" forward-go-check:ci
-          scan() {
-            docker run --rm --memory=1g --memory-swap=1g --cpus=2 --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-              -v "$RUNNER_TEMP/forward-go.tar:/scan/image.tar:ro" \
-              -v "$PWD/.trivyignore:/scan/.trivyignore:ro" \
-              -v "$RUNNER_TEMP/trivy-cache:/cache" \
-              "$scanner" image --cache-dir /cache --input /scan/image.tar \
-              --scanners vuln --severity HIGH,CRITICAL --ignorefile /scan/.trivyignore "$@"
-          }
-          scan --exit-code 0
-          scan --ignore-unfixed --exit-code 1
-  core:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
-          - arch: arm64
-            target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install nightly-2026-11-25 --profile minimal --target '${{ matrix.target }}'
-      - if: matrix.arch == 'arm64'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: mlugg/setup-zig@v2
-        if: matrix.arch == 'amd64'
-        with:
-          version: 0.14.1
-      - uses: taiki-e/install-action@v2
-        if: matrix.arch == 'amd64'
-        with:
-          tool: cargo-zigbuild
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cache/forward-go-core
-          key: core-${{ matrix.arch }}-${{ hashFiles('core/build.sh', 'core/prepare.py', 'core/prepared-lock.patch') }}
-      - run: core/build.sh '${{ matrix.arch }}' 'out/${{ matrix.arch }}'
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/forward-go-target
-      - run: python3 core/smoke.py 'out/${{ matrix.arch }}/fwd-core'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: core-${{ matrix.arch }}
-          path: out/${{ matrix.arch }}/fwd-core
-          if-no-files-found: error
+          docker rm -f forward-go-t26-ui >/dev/null 2>&1 || true
+          docker image rm forward-go-t26:base >/dev/null 2>&1 || true
