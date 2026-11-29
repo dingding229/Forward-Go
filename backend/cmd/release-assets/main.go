@@ -23,51 +23,41 @@ func main() {
 	}
 }
 func run() error {
-	mode := flag.String("mode", "", "edge or official")
 	stage := flag.String("dir", "artifacts", "distribution directory")
 	version := flag.String("version", "", "semantic version")
 	check := flag.Bool("check", false, "validate keys and print only the public keys")
 	pubfile := flag.String("public", "release/signing.pub", "formal public keys")
 	flag.Parse()
-	if *mode != "edge" && *mode != "official" {
-		return errors.New("signing mode required")
-	}
-	secret := "RELEASE_SIGNING_KEY"
-	if *mode == "edge" {
-		secret = "EDGE_SIGNING_KEY"
-	}
-	key, err := seal.Seed(os.Getenv(secret))
+	key, err := seal.Seed(os.Getenv("RELEASE_SIGNING_KEY"))
 	if err != nil {
-		return fmt.Errorf("%s not configured correctly: %w", secret, err)
+		return fmt.Errorf("RELEASE_SIGNING_KEY not configured correctly: %w", err)
+	}
+	raw, err := os.ReadFile(*pubfile)
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		s := strings.TrimSpace(l)
+		if s != "" && !strings.HasPrefix(s, "#") {
+			lines = append(lines, s)
+		}
+	}
+	str := strings.Join(lines, ",")
+	pubs, err := seal.ParseKeys(str)
+	if err != nil {
+		return err
 	}
 	pub := key.Public().(ed25519.PublicKey)
-	str := base64.StdEncoding.EncodeToString(pub)
-	if *mode == "official" {
-		raw, err := os.ReadFile(*pubfile)
-		if err != nil {
-			return err
+	ok := false
+	for _, k := range pubs {
+		if bytes.Equal(pub, k) {
+			ok = true
+			break
 		}
-		var lines []string
-		for _, l := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(l)
-			if s != "" && !strings.HasPrefix(s, "#") {
-				lines = append(lines, s)
-			}
-		}
-		str = strings.Join(lines, ",")
-		pubs, err := seal.ParseKeys(str)
-		if err != nil {
-			return err
-		}
-		ok := false
-		for _, k := range pubs {
-			if bytes.Equal(pub, k) {
-				ok = true
-			}
-		}
-		if !ok {
-			return errors.New("release seed does not match release/signing.pub")
-		}
+	}
+	if !ok {
+		return errors.New("release seed does not match the configured public keys")
 	}
 	if *check {
 		fmt.Println(str)

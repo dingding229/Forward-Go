@@ -1,7 +1,6 @@
 name: Publish images and releases
 on:
   push:
-    branches: [main]
     tags: ['v*']
 permissions:
   contents: read
@@ -10,6 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check-signing:
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,17 +19,11 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Verify protected signing configuration
         env:
-          EDGE_SIGNING_KEY: ${{ secrets.EDGE_SIGNING_KEY }}
-          RELEASE_SIGNING_KEY: ${{ github.ref_type == 'tag' && secrets.RELEASE_SIGNING_KEY || '' }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
-          if [[ $GITHUB_REF_TYPE == tag ]]; then
-            [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-            mode=official
-          else
-            mode=edge
-          fi
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           cd backend
-          go run ./cmd/release-assets -mode "$mode" -check -public ../release/signing.pub >/dev/null
+          go run ./cmd/release-assets -check -public ../release/signing.pub >/dev/null
   verify:
     uses: ./.github/workflows/ci.yml
   publish:
@@ -56,62 +50,42 @@ jobs:
       - name: Set release identity
         id: identity
         run: |
-          if [[ $GITHUB_REF_TYPE == tag ]]; then
-            version=${GITHUB_REF_NAME#v}
-            image=dingding229/forward-go
-            minor=${version%.*}
-            mode=official
-            {
-              echo 'tags<<EOF'
-              printf '%s:%s\n' "$image" "$version" "$image" "$minor" "$image" latest
-              echo EOF
-            } >> "$GITHUB_OUTPUT"
-          else
-            version=0.2.4-edge.${GITHUB_RUN_NUMBER}
-            mode=edge
-            echo 'tags=dingding229/forward-go:edge' >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          version=${GITHUB_REF_NAME#v}
+          image=dingding229/forward-go
+          minor=${version%.*}
+          {
+            echo 'tags<<EOF'
+            printf '%s:%s\n' "$image" "$version" "$image" "$minor" "$image" latest
+            echo EOF
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@v2
-        if: github.ref_type == 'tag'
         with:
           tool: git-cliff
       - name: Generate release notes
-        if: github.ref_type == 'tag'
         run: |
           git cliff --latest --strip header -o /tmp/forward-go-release-notes.md
           git cliff --output CHANGELOG.md
       - name: Sign both architectures and check their names
         env:
           VERSION: ${{ steps.identity.outputs.version }}
-          MODE: ${{ steps.identity.outputs.mode }}
-          EDGE_SIGNING_KEY: ${{ secrets.EDGE_SIGNING_KEY }}
-          RELEASE_SIGNING_KEY: ${{ github.ref_type == 'tag' && secrets.RELEASE_SIGNING_KEY || '' }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           cd backend
-          keys=$(go run ./cmd/release-assets -mode "$MODE" -check -public ../release/signing.pub)
-          flags="-s -w -X main.version=$VERSION"
-          tags=()
-          if [[ $MODE == edge ]]; then
-            tags=(-tags devkey)
-            flags+=" -X forward-go/internal/seal.DevPublicKey=$keys"
-          else
-            flags+=" -X forward-go/internal/seal.PublicKeys=$keys"
-          fi
+          keys=$(go run ./cmd/release-assets -check -public ../release/signing.pub)
+          flags="-s -w -X main.version=$VERSION -X forward-go/internal/seal.PublicKeys=$keys"
           for arch in amd64 arm64; do
             dir="../dist/agent/$arch"
             chmod 0755 "$dir/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath "${tags[@]}" -ldflags "$flags" -o "$dir/fwd-agent" ./cmd/fwd-agent
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$flags" -o "$dir/fwd-agent" ./cmd/fwd-agent
             for file in "$dir/fwd-agent" "$dir/fwd-core"; do
               echo "$file legacy-name count:"
               if strings "$file" | grep -ic 'rea[l]m'; then exit 1; fi
             done
           done
           printf '%s\n' "$keys" > ../dist/agent/signing.pub
-          printf '%s\n' "$MODE" > ../dist/agent/trust-profile
           cp ../THIRD_PARTY_NOTICES.md ../dist/agent/
-          go run ./cmd/release-assets -mode "$MODE" -version "$VERSION" -dir ../dist/agent -public ../release/signing.pub
+          go run ./cmd/release-assets -version "$VERSION" -dir ../dist/agent -public ../release/signing.pub
           cd ../dist/agent/amd64
           ./fwd-agent verify fwd-agent fwd-agent.sig
           ./fwd-agent verify fwd-core fwd-core.sig
@@ -142,7 +116,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Publish GitHub release attachments
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -44,7 +44,24 @@ func TestSignatureBindsVersionNameArchitectureAndBytes(t *testing.T) {
 			t.Fatal(tc)
 		}
 	}
-	if !Newer("0.2.4-edge.10", "0.2.4-edge.9") || !Newer("2.0.0", "0.2.4-edge.10") || Newer("2.0.0+other", "2.0.0") || Newer("1.0.0", "2.0.0") || Newer("bogus", "2.0.0") {
-		t.Fatal("bad downgrade decision")
+}
+
+func TestNewerRequiresStableTarget(t *testing.T) {
+	for _, tc := range []struct {
+		next, current string
+		want          bool
+	}{
+		{"2.2.3", "2.2.2", true},
+		{"2.2.2", "0.0.0-dev", true},
+		{"0.0.0-dev", "2.2.2", false},
+		{"99.0.0-dev.3", "2.2.2", false},
+		{"99.0.0-rc.1", "2.2.2", false},
+		{"2.2.2+other", "2.2.2", false},
+		{"2.2.1", "2.2.2", false},
+		{"bogus", "2.2.2", false},
+	} {
+		if got := Newer(tc.next, tc.current); got != tc.want {
+			t.Errorf("Newer(%q, %q) = %t, want %t", tc.next, tc.current, got, tc.want)
+		}
 	}
 }

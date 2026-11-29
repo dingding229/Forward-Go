@@ -3,6 +3,7 @@ on:
   push:
     branches: ['**']
   pull_request:
+  workflow_dispatch:
   workflow_call:
 permissions:
   contents: read
@@ -20,7 +21,6 @@ jobs:
           cache-dependency-path: backend/go.sum
       - run: go vet ./...
       - run: go test ./...
-      - run: go test -tags devkey ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
   frontend:
     runs-on: ubuntu-latest
@@ -90,30 +90,60 @@ jobs:
         with:
           name: core-arm64
           path: dist/agent/arm64
-      - name: Build production-layout image with ephemeral CI signing key
+      - name: Build and load a runner-local check image
+        env:
+          GOMAXPROCS: 2
+          GOFLAGS: -p=2
         run: |
+          free -m
+          test "$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)" -ge 1200
+          version=0.0.0-dev
           cd backend
           credentials=$(go run ./cmd/forward-go keygen)
           key=$(sed -n 's/^public_key=//p' <<<"$credentials")
           seed=$(sed -n 's/^private_seed=//p' <<<"$credentials")
+          test -n "$key"
+          test -n "$seed"
           echo "::add-mask::$seed"
           printf '%s\n' "$key" > ../dist/agent/signing.pub
-          printf '%s\n' official > ../dist/agent/trust-profile
           for arch in amd64 arm64; do
             chmod 0755 "../dist/agent/$arch/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=2.0.1 -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
           done
-          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -mode official -version 2.0.1 -dir ../dist/agent -public ../dist/agent/signing.pub
+          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version "$version" -dir ../dist/agent -public ../dist/agent/signing.pub
           cd ..
           cp THIRD_PARTY_NOTICES.md dist/agent/
-          docker build --platform 'linux/${{ matrix.arch }}' --build-arg VERSION=2.0.1 --build-arg AGENT_VERSION=2.0.1 --tag forward-go-audit:ci .
+          docker buildx build --load --platform 'linux/${{ matrix.arch }}' --build-arg VERSION="$version" --build-arg AGENT_VERSION="$version" --tag forward-go-check:ci .
+      - name: Smoke test the runner-local image
+        run: |
+          name=forward-go-ci-smoke
+          scratch=$(mktemp -d)
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$name" --memory=1g --memory-swap=1g --cpus=2 \
+            -e PANEL_URL=http://localhost:18888 -e CHECK_UPDATE=false \
+            -p 127.0.0.1::18888 forward-go-check:ci
+          base=http://$(docker port "$name" 18888/tcp)
+          for _ in {1..60}; do
+            if curl -fsS --max-time 2 "$base/api/auth/status" -o "$scratch/status" 2>/dev/null; then break; fi
+            sleep 0.25
+          done
+          jq -e '.initialized == false' "$scratch/status"
+          curl -fsS --max-time 5 "$base/" -o "$scratch/index"
+          grep -Fq '<title>Forward-Go 转发面板</title>' "$scratch/index"
+          asset=$(grep -oE '/assets/[^" ]+\.js"' "$scratch/index" | head -1 | tr -d '"')
+          curl -fsS --max-time 5 "$base$asset" -o "$scratch/frontend.js"
+          test -s "$scratch/frontend.js"
+          dir='/opt/agent/${{ matrix.arch }}'
+          test "$(docker exec "$name" "$dir/fwd-agent" --selftest)" = 0.0.0-dev
+          docker exec "$name" "$dir/fwd-agent" verify "$dir/fwd-core" "$dir/fwd-core.sig"
+          echo 'Runner-local image: uninitialized panel started, home and bundled JavaScript HTTP 200, bundled agent self-test and signature verification passed.'
       - name: Scan image with digest-pinned Trivy container
         run: |
           scanner='aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb'
           mkdir "$RUNNER_TEMP/trivy-cache"
-          docker image save -o "$RUNNER_TEMP/forward-go.tar" forward-go-audit:ci
+          docker image save -o "$RUNNER_TEMP/forward-go.tar" forward-go-check:ci
           scan() {
-            docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+            docker run --rm --memory=1g --memory-swap=1g --cpus=2 --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
               -v "$RUNNER_TEMP/forward-go.tar:/scan/image.tar:ro" \
               -v "$PWD/.trivyignore:/scan/.trivyignore:ro" \
               -v "$RUNNER_TEMP/trivy-cache:/cache" \

@@ -15,8 +15,8 @@ import (
 	"golang.org/x/term"
 )
 
-var version = "0.2.3"
-var agentVersion = "0.2.3"
+var version = "0.0.0-dev"
+var agentVersion = "0.0.0-dev"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))

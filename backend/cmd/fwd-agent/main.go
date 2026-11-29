@@ -14,7 +14,7 @@ import (
 	"forward-go/internal/agent"
 )
 
-var version = "0.2.3"
+var version = "0.0.0-dev"
 
 func main() {
 	if len(os.Args) == 4 && os.Args[1] == "verify" {

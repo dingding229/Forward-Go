@@ -257,7 +257,7 @@ func stageUpdate(ctx context.Context, p updateFiles, baseURL, current string, u 
 			return errors.New("更新目标无效")
 		}
 		if !seal.Newer(u.Version, current) {
-			return errors.New("拒绝降级或重复版本更新")
+			return errors.New("拒绝非正式版本、降级或重复版本更新")
 		}
 		keys, err := seal.Trusted()
 		if err != nil {

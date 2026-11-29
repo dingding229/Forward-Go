@@ -118,7 +118,6 @@ docker compose pull && docker compose up -d
 
 - **不中断转发**：只更新被控程序时，转发进程不会重启。转发内核本身有变化时，才会逐条规则替换，这时已经建立的连接可能断开。
 - **自动回滚**：新版本 60 秒内连续启动失败 3 次，会自动回滚到旧版本。
-- **从 edge 版换到正式版**：需要用正式版面板提供的安装命令重新安装一次，之后正式版之间都可以一键更新。
 
 ### 重启与卸载被控
 
@@ -222,7 +221,7 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --uninstall
 
 ## 开发与发布
 
-- 推送到 `main` 会发布 `edge` 镜像，用 edge 测试密钥签名，仅供测试。安装 edge 版被控需要加 `--allow-dev-key` 参数。
+- 推送到 `main` 只运行检查，不发布镜像或 GitHub Release。需要验收时，也可以在 GitHub Actions 手动运行「CI」；测试镜像只构建、加载和运行在 runner 上，不推送到任何镜像仓库。
 - 推送 `vX.Y.Z` 标签会发布正式版，用正式密钥签名，生成镜像 `:X.Y.Z`、`:X.Y`、`:latest` 和 GitHub Release。
 - 转发内核在 CI 中从固定版本的源码编译，镜像里自带两种架构的已签名被控程序。
 

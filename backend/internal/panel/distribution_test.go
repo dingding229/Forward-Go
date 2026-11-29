@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"forward-go/internal/seal"
 )
 
 func TestPublicAgentDistribution(t *testing.T) {
@@ -14,14 +16,19 @@ func TestPublicAgentDistribution(t *testing.T) {
 	const payload = "binary content"
 	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))
 	manifest := fmt.Sprintf("%s  amd64/fwd-agent\n%s  arm64/fwd-core\n", sum, sum)
+	pub, _, err := seal.Keygen()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.distribution = agentAssets(fstest.MapFS{
 		"checksums.txt":   {Data: []byte(manifest)},
+		"signing.pub":     {Data: []byte(pub + "\n")},
 		"amd64/fwd-agent": {Data: []byte(payload)},
 		"arm64/fwd-core":  {Data: []byte(payload)},
 	})
 	h := s.handler()
 	w := request(t, h, "GET", "/agent/install.sh", "", "", 200)
-	if !strings.Contains(w.Body.String(), "set -euo pipefail") || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/x-shellscript") {
+	if !strings.Contains(w.Body.String(), "public_keys='"+pub+"'") || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/x-shellscript") {
 		t.Fatal("not the embedded installer")
 	}
 	if w = request(t, h, "GET", "/agent/checksums.txt", "", "", 200); w.Body.String() != manifest {

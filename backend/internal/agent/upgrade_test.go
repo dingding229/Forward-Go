@@ -86,12 +86,12 @@ func TestUpdateChecksumAndRedirect(t *testing.T) {
 	}
 }
 
-func TestStageUpgradeRejectsEqualOrOlderBeforeDownload(t *testing.T) {
+func TestStageUpgradeRejectsNonFormalEqualOrOlderBeforeDownload(t *testing.T) {
 	p := updateFiles{dir: filepath.Join(t.TempDir(), "update")}
-	for _, v := range []string{"0.2.4-edge.10", "0.2.4-edge.10+rebuilt", "0.2.4-edge.9"} {
+	for _, v := range []string{"2.2.2", "2.2.2+rebuilt", "2.2.1", "0.0.0-dev", "99.0.0-dev"} {
 		u := proto.Upgrade{Version: v, CoreSHA: strings.Repeat("a", 64), URLs: map[string]proto.DownloadURLs{runtime.GOARCH: {}}}
-		result := stageUpdate(t.Context(), p, "http://127.0.0.1", "0.2.4-edge.10", u)
-		if result.err == nil || result.err.Error() != "拒绝降级或重复版本更新" {
+		result := stageUpdate(t.Context(), p, "http://127.0.0.1", "2.2.2", u)
+		if result.err == nil || result.err.Error() != "拒绝非正式版本、降级或重复版本更新" {
 			t.Fatalf("version %s: %v", v, result.err)
 		}
 	}

@@ -271,7 +271,7 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - `GET /agent/download/fwd-agent?arch=amd64` 与 `fwd-core` 同理。加 `&sig=1` 获取分离签名：`版本 base64签名`。
 - 签名使用 Ed25519，签名消息是 `Forward-Go distribution v1`、程序名、架构、版本、SHA-256 小写摘要，各字段用换行分隔，末尾有换行。
 - `forward-go keygen` 生成签名密钥对；只把公钥放进项目。`fwd-agent verify <file> <sig>` 离线验签。首次安装需从可信 HTTPS 或其它独立可信渠道取得安装脚本及其公钥；不能用同一不可信连接取得脚本和公钥作为信任根。
-- 新版 agent 只接受更高的已签名更新；失败使用原有本地回滚。测试与正式使用不同的签名密钥，`edge` 安装明确指定 `--allow-dev-key`。
+- 新版 agent 只接受由正式密钥签名且版本更高的正式版更新；失败使用原有本地回滚。本地验收构建不是可下发的升级目标。
 
 ## 8. 目标健康检查
 - 规则新增字段 `health_check`（bool，默认 true）、`failover`（bool，默认 false，仅在有 `extra_remotes` 时可开）。

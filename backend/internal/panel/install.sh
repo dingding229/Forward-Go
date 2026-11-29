@@ -41,12 +41,9 @@ fi
 
 panel=''
 token=''
-allow_dev=0
-trust_profile='@FWD_TRUST_PROFILE@'
 public_keys='@FWD_PUBLIC_KEYS@'
 while (( $# )); do
     case $1 in
-        --allow-dev-key) allow_dev=1; shift; continue ;;
         --panel) [[ $# -ge 2 ]] || fail '缺少 --panel 的值'; panel=$2 ;;
         --token) [[ $# -ge 2 ]] || fail '缺少 --token 的值'; token=$2 ;;
         *) fail '用法：--panel URL --token TOKEN，或 --uninstall' ;;
@@ -65,11 +62,9 @@ esac
 command -v curl >/dev/null || fail '需要 curl'
 command -v sha256sum >/dev/null || fail '需要 sha256sum'
 command -v openssl >/dev/null || fail '需要支持 Ed25519 的 OpenSSL 3'
-case $trust_profile in
-    edge) (( allow_dev == 1 )) || fail 'edge 测试密钥需显式指定 --allow-dev-key；勿用于生产' ;;
-    official) ;;
-    *) fail '面板未配置分发签名' ;;
-esac
+[[ -n $public_keys ]] || fail '签名公钥未配置'
+IFS=, read -r -a keys <<< "$public_keys"
+(( ${#keys[@]} >= 1 && ${#keys[@]} <= 2 )) || fail '签名公钥未配置'
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -79,8 +74,6 @@ fetch() {
 fetch "$panel/agent/checksums.txt" -o "$work/checksums"
 release=$(sed -n 's/^# version=//p' "$work/checksums")
 [[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]] || fail '分发版本无效'
-IFS=, read -r -a keys <<< "$public_keys"
-(( ${#keys[@]} >= 1 && ${#keys[@]} <= 2 )) || fail '签名公钥未配置'
 # Authenticate the first executable without trusting code just downloaded.
 verify_artifact() {
     local tool=$1 sum=$2 listed=$3 signed_version signature extra key

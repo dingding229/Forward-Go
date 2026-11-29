@@ -34,8 +34,8 @@ RUN GOMAXPROCS=2 GOFLAGS=-p=2 go mod download
 COPY backend/ .
 RUN rm -rf web/dist && mkdir -p web/dist
 COPY --from=frontend-gzip /work/frontend/dist/ ./web/dist/
-ARG VERSION=0.2.3
-ARG AGENT_VERSION=0.2.3
+ARG VERSION=0.0.0-dev
+ARG AGENT_VERSION=0.0.0-dev
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,id=forward-go-build,target=/root/.cache/go-build,sharing=locked \
     set -eu; export CGO_ENABLED=0 GOMAXPROCS=2 GOFLAGS=-p=2; \
@@ -50,5 +50,5 @@ RUN apk add --no-cache tzdata ca-certificates \
 COPY --from=go-build /out/forward-go /usr/local/bin/forward-go
 COPY dist/agent/ /opt/agent/
 COPY CHANGELOG.md THIRD_PARTY_NOTICES.md /opt/forward-go/
-RUN test -s /opt/agent/checksums.txt && test -s /opt/agent/signing.pub && test -s /opt/agent/trust-profile
+RUN test -s /opt/agent/checksums.txt && test -s /opt/agent/signing.pub
 ENTRYPOINT ["/usr/local/bin/forward-go"]

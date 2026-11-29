@@ -28,7 +28,9 @@ func Version(v string) string {
 
 func Newer(next, current string) bool {
 	n, c := Version(next), Version(current)
-	return n != "" && c != "" && semver.Compare("v"+n, "v"+c) > 0
+	// Local builds and prereleases are never eligible update targets, even
+	// when their numeric version would otherwise outrank a released version.
+	return n != "" && c != "" && semver.Prerelease("v"+n) == "" && semver.Compare("v"+n, "v"+c) > 0
 }
 
 func ParseKeys(raw string) ([]ed25519.PublicKey, error) {
@@ -47,7 +49,7 @@ func ParseKeys(raw string) ([]ed25519.PublicKey, error) {
 	return out, nil
 }
 
-func Trusted() ([]ed25519.PublicKey, error) { return ParseKeys(configuredKeys()) }
+func Trusted() ([]ed25519.PublicKey, error) { return ParseKeys(PublicKeys) }
 
 func Keygen() (string, string, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

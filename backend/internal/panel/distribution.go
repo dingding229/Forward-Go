@@ -39,12 +39,11 @@ func agentAssets(distribution fs.FS) http.Handler {
 		if name == "/agent/install.sh" {
 			w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 			keys, _ := fs.ReadFile(distribution, "signing.pub")
-			profile, _ := fs.ReadFile(distribution, "trust-profile")
-			raw, mode := strings.Join(strings.Fields(string(keys)), ","), strings.TrimSpace(string(profile))
-			if _, err := seal.ParseKeys(raw); err != nil || (mode != "edge" && mode != "official") {
-				raw, mode = "", "unconfigured"
+			raw := strings.Join(strings.Fields(string(keys)), ",")
+			if _, err := seal.ParseKeys(raw); err != nil {
+				raw = ""
 			}
-			script := strings.NewReplacer("@FWD_PUBLIC_KEYS@", raw, "@FWD_TRUST_PROFILE@", mode).Replace(installer)
+			script := strings.ReplaceAll(installer, "@FWD_PUBLIC_KEYS@", raw)
 			http.ServeContent(w, r, "install.sh", time.Time{}, strings.NewReader(script))
 			return
 		}
