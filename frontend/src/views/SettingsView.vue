@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GeoAttribution from '@/components/GeoAttribution.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDialog, useMessage, type FormInst, type FormRules } from 'naive-ui'
@@ -221,6 +222,7 @@ function confirmImport() {
         </dl>
         <n-empty v-else-if="!sysLoading" description="暂无系统信息" size="small" />
       </n-spin>
+      <GeoAttribution />
       <div v-if="sysInfo" class="card-actions">
         <n-button secondary type="primary" @click="handleCopyUrl">
           <template #icon><SvgIcon name="copy" :size="14" /></template>

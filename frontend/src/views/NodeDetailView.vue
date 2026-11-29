@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GeoAttribution from '@/components/GeoAttribution.vue'
+import IpDetails from '@/components/IpDetails.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDialog, useMessage } from 'naive-ui'
@@ -217,7 +219,7 @@ const memText = computed(() => {
     <n-card v-if="node" size="small" class="fg-card" title="节点信息" style="margin-bottom: 16px">
       <n-descriptions label-placement="left" :column="3" bordered size="small" class="node-desc">
         <n-descriptions-item label="IP 地址">
-          <span class="mono">{{ node.ip || '-' }}</span>
+          <IpDetails :ip="node.ip" :geo="node.ip_geo" />
         </n-descriptions-item>
         <n-descriptions-item label="fwd-agent / fwd-core">
           <span class="mono">{{ node.agent_version || '-' }} / {{ node.core_version || '-' }}</span>
@@ -320,6 +322,7 @@ const memText = computed(() => {
     :target-version="sysInfo?.agent_version"
     @upgraded="handleUpgraded"
   />
+  <GeoAttribution />
 </template>
 
 <style scoped>

@@ -98,6 +98,8 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 3. 面板会自动识别本机反向代理，不需要手动填写。代理不在本机时，才需要在「系统设置 → 额外可信代理」中填写。请让可信代理设置正确的来源 IP，不要原样透传客户端提供的来源头。
 4. 把面板地址改成 `https://` 地址：首次启动前改 Compose 中的 `PANEL_URL`，之后在「系统设置」中改。已安装的节点如需切换地址，请用新地址重新执行一次安装命令；原地址仍可用时不影响一键更新。
 
+面板域名套用 Cloudflare 时，无需额外配置。面板只在直连来源或可信代理链中确认 Cloudflare 网段后，才使用 `CF-Connecting-IP`。请让宿主机反代正确追加来源 IP，不要原样透传不可信客户端提供的转发头。使用 Cloudflare 的「伪 IPv4」覆盖模式时，面板显示 Cloudflare 在该头中提供的地址。
+
 使用反向代理时请只把面板端口绑定到 `127.0.0.1`，不要把面板端口直接暴露到公网。Docker 的用户态代理（例如把 IPv6 入站连接转给 IPv4 容器）可能让外部连接也显示为容器网关，从而允许外部客户端伪造 `X-Forwarded-For`。正常的 IPv4 DNAT 转发保留直连客户端的源 IP，不会把它当作可信网关。
 
 ---
@@ -157,6 +159,10 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --uninstall
 ---
 
 ## 功能说明
+
+### IP 归属地与 ASN
+
+节点、审计与连接日志、来源 IP 排行及 IP 字面量转发目标使用随镜像分发的离线数据库。归属地来自 [ip2region](https://github.com/lionsoul2014/ip2region)（Apache-2.0），ASN 来自 [IP Geolocation by DB-IP](https://db-ip.com/) 的 IP to ASN Lite（CC BY 4.0）。构建时校验数据；运行时不联网查询，也不解析规则中的域名。地理信息为数据库估计，不代表实际物理位置。损坏或缺失的数据项留空，不影响面板运行。
 
 ### 流量统计
 

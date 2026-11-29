@@ -12,8 +12,8 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { rulesApi } from '@/api'
-import { formatBytes, formatTime } from '@/utils/format'
-import type { NodeItem, RuleItem, RuleStatus, TargetHealth } from '@/types/api'
+import { asnLabel, formatBytes, formatTime } from '@/utils/format'
+import type { IpGeo, NodeItem, RuleItem, RuleStatus, TargetHealth } from '@/types/api'
 import RuleDrawer from './RuleDrawer.vue'
 import RuleTrafficModal from './RuleTrafficModal.vue'
 import SvgIcon from './SvgIcon.vue'
@@ -137,15 +137,19 @@ const statusMeta: Record<RuleStatus, { type: 'success' | 'warning' | 'error' | '
   stopped: { type: 'default', label: '已停止' },
 }
 
+function geoText(geo?: IpGeo) {
+  return [geo?.region, asnLabel(geo)].filter(Boolean).join(' · ')
+}
+
 const columns = computed<DataTableColumns<RuleItem>>(() => {
   const cols: DataTableColumns<RuleItem> = [
     {
       title: '名称',
       key: 'name',
-      minWidth: 112,
+      width: 116,
       render(row) {
         return h('div', { style: 'display:flex;align-items:center;gap:5px;min-width:0' }, [
-          h('span', { class: 'nowrap-ellipsis', style: 'font-weight: 500' }, row.name),
+          h('span', { class: 'nowrap-ellipsis', title: row.name, style: 'font-weight: 500' }, row.name),
           row.conn_log
             ? h(
                 NTooltip,
@@ -173,7 +177,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     cols.push({
       title: '节点',
       key: 'node_id',
-      width: 92,
+      width: 72,
       render(row) {
         const name = nodeNameMap.value.get(row.node_id) || `#${row.node_id}`
         return h(
@@ -203,7 +207,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '监听',
       key: 'listen',
-      width: 146,
+      width: 114,
       render(row) {
         const addr = `${row.listen_addr || '0.0.0.0'}:${row.listen_port}`
         return h(
@@ -219,7 +223,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '目标',
       key: 'remote',
-      minWidth: 200,
+      width: 138,
       render(row) {
         const extras = row.extra_remotes || []
         const healthMap = new Map<string, TargetHealth>()
@@ -231,6 +235,8 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
 
         const formatTip = (target: string, th?: TargetHealth) => {
           const lines = [`目标: ${target}`]
+          const geo = geoText(row.target_geo?.[target])
+          if (geo) lines.push(geo)
           if (th) {
             lines.push(th.ok ? `状态: 正常 (${th.latency_ms} ms)` : `状态: 异常${th.err ? ` (${th.err})` : ''}`)
             if (th.checked_at) lines.push(`检查时间: ${formatTime(th.checked_at)}`)
@@ -272,10 +278,12 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
         })
         const tipLines = [
           `主目标: ${row.remote}${mainH ? (mainH.ok ? ` (${mainH.latency_ms}ms)` : ` (异常: ${mainH.err || '失败'})`) : ''}`,
+          geoText(row.target_geo?.[row.remote]),
           ...extras.map((e, i) => {
             const eh = healthMap.get(e)
             const st = eh ? (eh.ok ? ` (${eh.latency_ms}ms)` : ` (异常: ${eh.err || '失败'})`) : ''
-            return `额外 #${i + 1}: ${e}${st}`
+            const geo = geoText(row.target_geo?.[e])
+            return `额外 #${i + 1}: ${e}${st}${geo ? `\n${geo}` : ''}`
           }),
           ...(row.balance ? [`均衡: ${row.balance}`] : []),
           ...(row.failover ? ['故障转移: 已开启'] : []),
@@ -294,7 +302,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
                   () => `+${extras.length}`,
                 ),
               default: () =>
-                h('div', { class: 'mono', style: 'font-size: 12px; white-space: pre-line' }, tipLines.join('\n')),
+                h('div', { class: 'mono', style: 'font-size: 12px; white-space: pre-line' }, tipLines.filter(Boolean).join('\n')),
             },
           ),
         ])
@@ -303,18 +311,18 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '协议',
       key: 'protocol',
-      width: 82,
+      width: 86,
       render(row) {
-        return h(NTag, { size: 'small', bordered: false }, () => row.protocol.toUpperCase())
+        return h(NTag, { size: 'small', bordered: false, style: 'white-space: nowrap' }, () => row.protocol.toUpperCase())
       },
     },
     {
       title: '状态',
       key: 'status',
-      width: 76,
+      width: 72,
       render(row) {
         const meta = statusMeta[row.status] || { type: 'default', label: row.status }
-        const tag = h(NTag, { size: 'small', type: meta.type, bordered: false }, () => meta.label)
+        const tag = h(NTag, { size: 'small', type: meta.type, bordered: false, style: 'white-space: nowrap' }, () => meta.label)
         if (row.status === 'error' && row.status_msg) {
           return h(
             NTooltip,
@@ -331,19 +339,19 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '上行',
       key: 'traffic_up',
-      width: 88,
+      width: 106,
       render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap' }, formatBytes(row.traffic_up)),
     },
     {
       title: '下行',
       key: 'traffic_down',
-      width: 88,
+      width: 106,
       render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap' }, formatBytes(row.traffic_down)),
     },
     {
       title: '启用',
       key: 'enabled',
-      width: 58,
+      width: 54,
       render(row) {
         return h(NSwitch, {
           size: 'small',
@@ -356,8 +364,8 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '操作',
       key: 'actions',
-      width: 174,
-      fixed: isMobile.value ? undefined : 'right',
+      width: 150,
+      fixed: 'right',
       render(row) {
         return h(NSpace, { size: 2, wrap: false }, () => [
           h(NButton, { size: 'tiny', quaternary: true, type: 'primary', style: 'padding: 0 5px', onClick: () => openTraffic(row) }, () => '流量'),
@@ -371,6 +379,8 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
 
   return cols
 })
+
+const scrollWidth = computed(() => columns.value.reduce((total, col) => total + ('width' in col ? Number(col.width) || 0 : 0), 0))
 </script>
 
 <template>
@@ -380,7 +390,8 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     :data="rules"
     :loading="loading"
     :row-key="(row: RuleItem) => row.id"
-    :scroll-x="hideNodeColumn ? 960 : 1055"
+    :scroll-x="scrollWidth"
+    table-layout="fixed"
     size="small"
   />
 
@@ -420,6 +431,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
             +{{ row.extra_remotes.length }}
           </n-tag>
         </div>
+        <div v-if="geoText(row.target_geo?.[row.remote])" class="rm-target-geo">{{ geoText(row.target_geo?.[row.remote]) }}</div>
 
         <div v-if="row.status === 'error' && row.status_msg" class="rm-err">{{ row.status_msg }}</div>
 
@@ -453,6 +465,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
 </template>
 
 <style>
+.rm-target-geo { margin-top: 4px; color: var(--fg-text-2); font-size: 12px; overflow-wrap: anywhere; }
 .conn-log-icon {
   display: inline-flex;
   align-items: center;

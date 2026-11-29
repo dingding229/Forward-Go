@@ -27,6 +27,7 @@ type addressSettings struct {
 type panelSettingsResponse struct {
 	addressSettings
 	DetectedProxies []string `json:"detected_proxies"`
+	CloudflareProxy bool     `json:"cloudflare_proxy"`
 }
 
 type retentionSettings struct {
@@ -334,7 +335,7 @@ func (s *server) storeSettings(ctx context.Context, cfg *runtimeSettings, fields
 }
 
 func (s *server) getAddressSettings(w http.ResponseWriter, _ *http.Request) error {
-	output(w, 200, panelSettingsResponse{s.settings().addressSettings, s.detectedProxies()})
+	output(w, 200, panelSettingsResponse{s.settings().addressSettings, s.detectedProxies(), len(cloudflareNetworks) != 0})
 	return nil
 }
 
@@ -363,7 +364,7 @@ func (s *server) putAddressSettings(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	changedSettings(r, old, cfg.addressSettings)
-	output(w, 200, panelSettingsResponse{cfg.addressSettings, s.detectedProxies()})
+	output(w, 200, panelSettingsResponse{cfg.addressSettings, s.detectedProxies(), len(cloudflareNetworks) != 0})
 	return nil
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GeoAttribution from '@/components/GeoAttribution.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import { nodesApi, rulesApi } from '@/api'
@@ -112,4 +113,5 @@ onUnmounted(() => {
       @refresh="loadData(true)"
     />
   </n-card>
+  <GeoAttribution />
 </template>

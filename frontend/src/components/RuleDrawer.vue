@@ -39,7 +39,7 @@ const form = reactive({
   extra_remotes: [] as string[],
   balanceStrategy: '' as BalanceStrategy,
   balanceWeights: '',
-  protocol: 'tcp+udp' as RuleProtocol,
+  protocol: 'tcp' as RuleProtocol,
   listen_transport: '',
   remote_transport: '',
   enabled: true,
@@ -131,7 +131,7 @@ watch(
       form.extra_remotes = []
       form.balanceStrategy = ''
       form.balanceWeights = ''
-      form.protocol = 'tcp+udp'
+      form.protocol = 'tcp'
       form.listen_transport = ''
       form.remote_transport = ''
       form.enabled = true
@@ -302,9 +302,9 @@ async function handleSubmit() {
 
         <n-form-item label="转发协议" path="protocol">
           <n-radio-group v-model:value="form.protocol">
-            <n-radio-button value="tcp+udp">TCP + UDP</n-radio-button>
             <n-radio-button value="tcp">仅 TCP</n-radio-button>
             <n-radio-button value="udp">仅 UDP</n-radio-button>
+            <n-radio-button value="tcp+udp">TCP + UDP</n-radio-button>
           </n-radio-group>
         </n-form-item>
 

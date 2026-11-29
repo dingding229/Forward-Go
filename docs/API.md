@@ -305,3 +305,10 @@ agent 本地状态目录 `/var/lib/fwd-agent`（v1.1 起；v1.0 容器版为 `/d
 - `GET /api/settings/retention` → `{"audit_log_days":90,"conn_log_days":7,"traffic_history_days":90}`。`PUT` 同路径，提交全部三个字段，成功返回当前值。范围依次为 7–3650、1–90、7–3650 天（每一天按 24 小时计）。查询立即按对应留存范围过滤，曲线仍保持既有时间桶、范围外无数据；下次维护清理超期记录。累计流量和目标健康历史不受此设置影响。
 - 均需管理员登录，格式或字段不合法返回 `400 {"error":"中文错误"}`。成功的设置变更写审计（`settings.panel`、`settings.retention`、`backup.auto.update`），记录校验后的 `before` / `after` 值。
 - 数据库缺少设置时才从 Compose 环境变量或默认值初始化。之后以数据库为准，包括显式保存的空额外可信代理列表。`LISTEN` 和 `DATA_DIR` 是进程启动参数，不由 API 管理。
+
+## 12. 离线 IP 信息与来源地址
+
+- 节点响应、审计日志条目（含登录）、连接明细及 `/api/logs/connections/top-ips` 条目可包含 `ip_geo: {"region":"美国","asn":15169,"as_name":"Google LLC"}`。各成员独立可省略，没有数据时省略 `ip_geo`。私有、保留地址显示「内网」，回环显示「本机」，不查询数据库。
+- 规则响应可包含 `target_geo`，按原始目标字符串（`host:port`）索引 `ip_geo` 同结构的对象，涵盖主目标和备用目标。只查询 IP 字面量，不解析域名。归属地、ASN 不进入备份。
+- 面板设置响应的只读 `cloudflare_proxy` 表示已内置 Cloudflare 网段。`clientIP` 仅当直连来源或从右往左走过的可信代理链到达 Cloudflare 网段时，才采用单个合法 `CF-Connecting-IP`；该头缺失或非法时继续向左解析 XFF。普通公网直连不能使用转发头。登录限速、审计和 WebSocket 握手都使用此规则，每次节点 `hello` 重新记录来源。
+- 创建规则省略 `protocol` 时默认 `tcp`；更新不传时保留现有协议。导入的旧备份没有协议（或为空）时，保留旧表单的 `tcp+udp` 默认；显式协议原样验证与恢复。

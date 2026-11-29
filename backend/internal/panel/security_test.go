@@ -79,10 +79,11 @@ func TestBackupTransactional(t *testing.T) {
 	}
 	request(t, h, "DELETE", "/api/rules/1", token, "", 200)
 	b.Rules[0].Remote = saved
+	b.Rules[0].Protocol = "" // legacy backup without a protocol value
 	if code := upload(b); code != 200 {
 		t.Fatal(code)
 	}
-	if r, err := s.ruleByID(1); err != nil || r.Remote != saved {
+	if r, err := s.ruleByID(1); err != nil || r.Remote != saved || r.Protocol != "tcp+udp" {
 		t.Fatal(r, err)
 	}
 }

@@ -102,6 +102,7 @@ async function saveRetention() {
         <ul aria-label="已自动识别的代理">
           <li v-for="address in panel.detected_proxies" :key="address" class="mono">{{ address }}</li>
         </ul>
+        <span v-if="panel.cloudflare_proxy" class="cloudflare-detected">Cloudflare（内置网段）</span>
       </div>
       <label class="setting-field">
         <span>额外可信代理（可选）</span>
@@ -146,6 +147,7 @@ async function saveRetention() {
 .range { display: block; }
 .detected { margin-bottom: 14px; font-size: 12.5px; color: var(--fg-text-2); }
 .detected ul { display: flex; flex-wrap: wrap; gap: 5px 7px; list-style: none; padding: 0; margin: 5px 0 0; }
+.cloudflare-detected { display: block; margin-top: 5px; }
 .detected li { background: var(--fg-surface-2); border-radius: 5px; padding: 2px 6px; overflow-wrap: anywhere; min-width: 0; }
 .cleanup-note { margin: 10px 0 0; }
 </style>

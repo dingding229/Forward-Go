@@ -27,11 +27,20 @@ function compress(dir) {
 compress('frontend/dist');
 JS
 
+FROM --platform=$BUILDPLATFORM alpine:3.24 AS ip-data
+WORKDIR /src
+RUN apk add --no-cache ca-certificates curl
+COPY backend/internal/ipgeo/checksums.txt backend/internal/ipgeo/checksums.txt
+COPY backend/internal/panel/cloudflare/ backend/internal/panel/cloudflare/
+COPY scripts/fetch-ip-data.sh scripts/fetch-ip-data.sh
+RUN sh scripts/fetch-ip-data.sh /out
+
 FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS go-build
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN GOMAXPROCS=2 GOFLAGS=-p=2 go mod download
 COPY backend/ .
+COPY --from=ip-data /out/cloudflare/ ./internal/panel/cloudflare/
 RUN rm -rf web/dist && mkdir -p web/dist
 COPY --from=frontend-gzip /work/frontend/dist/ ./web/dist/
 ARG VERSION=0.0.0-dev
@@ -49,6 +58,9 @@ RUN apk add --no-cache tzdata ca-certificates \
 # The entrypoint migrates existing bind mounts, then permanently drops root.
 COPY --from=go-build /out/forward-go /usr/local/bin/forward-go
 COPY dist/agent/ /opt/agent/
+COPY --from=ip-data /out/geo/ /opt/ipgeo/
 COPY CHANGELOG.md THIRD_PARTY_NOTICES.md /opt/forward-go/
+COPY licenses/ /opt/forward-go/licenses/
+
 RUN test -s /opt/agent/checksums.txt && test -s /opt/agent/signing.pub
 ENTRYPOINT ["/usr/local/bin/forward-go"]

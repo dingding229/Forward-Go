@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck core/build.sh backend/internal/panel/install.sh
+      - run: shellcheck core/build.sh backend/internal/panel/install.sh scripts/fetch-ip-data.sh
       - name: Check product naming and release tree
         run: |
           if git grep -in 'rea[l]m' -- . ':!THIRD_PARTY_NOTICES.md' ':!core/build.sh'; then exit 1; fi

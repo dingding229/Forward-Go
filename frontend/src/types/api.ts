@@ -52,6 +52,12 @@ export interface NodeUpgradeStatus {
   updated_at: number
 }
 
+export interface IpGeo {
+  region?: string
+  asn?: number
+  as_name?: string
+}
+
 export interface NodeItem {
   id: number
   name: string
@@ -63,6 +69,7 @@ export interface NodeItem {
   core_version: string
   core_mode?: CoreMode
   ip: string
+  ip_geo?: IpGeo
   sys: NodeSys | null
   rule_count: number
   traffic_up: number
@@ -124,6 +131,7 @@ export interface RuleItem {
   health_check?: boolean
   failover?: boolean
   targets_health?: TargetHealth[]
+  target_geo?: Record<string, IpGeo>
   status: RuleStatus
   status_msg: string
   traffic_up: number
@@ -230,6 +238,7 @@ export interface AuditLogItem {
   id: number
   ts: number
   ip: string
+  ip_geo?: IpGeo
   username: string
   action: string
   target_type: string
@@ -268,6 +277,7 @@ export interface ConnLogItem {
   node_name: string
   proto: string
   src_ip: string
+  ip_geo?: IpGeo
   src_port: number
 }
 
@@ -278,6 +288,7 @@ export interface ConnLogsResponse {
 
 export interface TopIpItem {
   ip: string
+  ip_geo?: IpGeo
   count: number
   last_seen: number
 }
@@ -289,6 +300,7 @@ export interface PanelSettingsUpdate {
 
 export interface PanelSettings extends PanelSettingsUpdate {
   detected_proxies: string[]
+  cloudflare_proxy?: boolean
 }
 
 export interface RetentionSettings {

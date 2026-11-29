@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"forward-go/internal/ipgeo"
 	"forward-go/internal/proto"
 	_ "modernc.org/sqlite"
 )
@@ -134,6 +135,7 @@ type node struct {
 	Upgrade          upgradeInfo   `json:"upgrade"`
 	UpgradeAvailable bool          `json:"upgrade_available"`
 	IP               string        `json:"ip"`
+	IPGeo            *ipgeo.Info   `json:"ip_geo,omitempty"`
 	Sys              *proto.System `json:"sys"`
 	RuleCount        int64         `json:"rule_count"`
 	TrafficUp        int64         `json:"traffic_up"`
@@ -163,16 +165,17 @@ func scanNode(s scanner) (n node, err error) {
 
 type rule struct {
 	proto.Rule
-	NodeID        int64          `json:"node_id"`
-	Name          string         `json:"name"`
-	Enabled       bool           `json:"enabled"`
-	Status        string         `json:"status"`
-	StatusMsg     string         `json:"status_msg"`
-	TrafficUp     int64          `json:"traffic_up"`
-	TrafficDown   int64          `json:"traffic_down"`
-	CreatedAt     int64          `json:"created_at"`
-	UpdatedAt     int64          `json:"updated_at"`
-	TargetsHealth []targetHealth `json:"targets_health"`
+	NodeID        int64                  `json:"node_id"`
+	Name          string                 `json:"name"`
+	Enabled       bool                   `json:"enabled"`
+	Status        string                 `json:"status"`
+	StatusMsg     string                 `json:"status_msg"`
+	TrafficUp     int64                  `json:"traffic_up"`
+	TrafficDown   int64                  `json:"traffic_down"`
+	CreatedAt     int64                  `json:"created_at"`
+	UpdatedAt     int64                  `json:"updated_at"`
+	TargetsHealth []targetHealth         `json:"targets_health"`
+	TargetGeo     map[string]*ipgeo.Info `json:"target_geo,omitempty"`
 }
 
 const ruleSelect = `SELECT id,node_id,name,listen_port,listen_addr,remote,extra_remotes,balance,protocol,

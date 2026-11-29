@@ -4,11 +4,34 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"forward-go/internal/ipgeo"
 	"forward-go/internal/proto"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 )
+
+func (s *server) ruleWithGeo(r rule) rule {
+	r.TargetGeo = nil
+	add := func(target string) {
+		host, _, err := net.SplitHostPort(target)
+		if err != nil {
+			return
+		}
+		if info := s.geo.Lookup(host); info != nil {
+			if r.TargetGeo == nil {
+				r.TargetGeo = make(map[string]*ipgeo.Info)
+			}
+			r.TargetGeo[target] = info
+		}
+	}
+	add(r.Remote)
+	for _, target := range r.ExtraRemotes {
+		add(target)
+	}
+	return r
+}
 
 func (s *server) ruleByID(id int64) (rule, error) {
 	r, err := scanRule(s.db.QueryRow(ruleSelect+` WHERE id=?`, id))
@@ -39,7 +62,7 @@ func (s *server) listRules(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		out = append(out, r)
+		out = append(out, s.ruleWithGeo(r))
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -159,7 +182,7 @@ func (s *server) createRule(w http.ResponseWriter, req *http.Request) error {
 	}
 	createdTarget(req, r.ID)
 	s.pushSync(r.NodeID)
-	output(w, 201, r)
+	output(w, 201, s.ruleWithGeo(r))
 	return nil
 }
 func (s *server) updateRule(w http.ResponseWriter, req *http.Request) error {
@@ -215,7 +238,7 @@ func (s *server) updateRule(w http.ResponseWriter, req *http.Request) error {
 	}
 
 	s.pushSync(r.NodeID)
-	output(w, 200, r)
+	output(w, 200, s.ruleWithGeo(r))
 	return nil
 }
 func (s *server) deleteRule(w http.ResponseWriter, req *http.Request) error {
@@ -269,7 +292,7 @@ func (s *server) toggleRule(w http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 	s.pushSync(r.NodeID)
-	output(w, 200, r)
+	output(w, 200, s.ruleWithGeo(r))
 	return nil
 }
 func (s *server) resetTraffic(w http.ResponseWriter, req *http.Request) error {
@@ -301,6 +324,6 @@ func (s *server) resetTraffic(w http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 	s.pushSync(r.NodeID)
-	output(w, 200, r)
+	output(w, 200, s.ruleWithGeo(r))
 	return nil
 }

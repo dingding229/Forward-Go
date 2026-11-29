@@ -1,3 +1,4 @@
+import type { IpGeo } from '@/types/api'
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
 
 export function formatBytes(bytes: number | null | undefined): string {
@@ -152,4 +153,8 @@ export function formatUpgradeFailReason(msg: string | null | undefined): string 
     return '签名校验失败，已拒绝更新'
   }
   return raw
+}
+
+export function asnLabel(geo?: IpGeo): string {
+  return [geo?.asn ? `AS${geo.asn}` : '', geo?.as_name].filter(Boolean).join(' ')
 }

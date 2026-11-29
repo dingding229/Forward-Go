@@ -226,6 +226,13 @@ func (s *server) importBackup(w http.ResponseWriter, r *http.Request) error {
 	if d.Decode(&b) != nil || d.Decode(new(any)) != io.EOF {
 		return bad("备份 JSON 无效")
 	}
+	// Older rules without an explicit protocol used the previous form's
+	// dual-protocol default; do not apply the new-rule default on restore.
+	for i := range b.Rules {
+		if b.Rules[i].Protocol == "" {
+			b.Rules[i].Protocol = "tcp+udp"
+		}
+	}
 	// Backups written before health checking default to the new rule defaults.
 	var fields struct {
 		Rules []struct {

@@ -24,3 +24,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Offline IP data (panel image)
+
+- **ip2region** — the Go XDB reader and the upstream IPv4/IPv6 XDB data at
+  revision `f1781b7f9b7a17c96246433d83804404f0a22120`. Distributed under
+  Apache License 2.0; the upstream license text is in `licenses/ip2region.txt`.
+  Source: https://github.com/lionsoul2014/ip2region.
+- **IP Geolocation by DB-IP** — IP to ASN Lite, licensed under
+  [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Source and required credit: https://db-ip.com/. Distribution uses the
+  IPv4/IPv6 CSV snapshot at `sapics/ip-location-db` revision
+  `12ef319c82cba6c079583a9317e2e96084fae1f6`, gzip-packaged without changing
+  the source records. ASN results are displayed with a link back to DB-IP.
+- **Cloudflare IP ranges** — official lists from https://www.cloudflare.com/ips-v4
+  and https://www.cloudflare.com/ips-v6, pinned by SHA-256 with a checked-in
+  fallback. These lists identify network prefixes, not client locations.

@@ -25,6 +25,7 @@ func (s *server) nodeByID(id int64, token bool) (node, error) {
 	if !token {
 		n.Token = ""
 	}
+	n.IPGeo = s.geo.Lookup(n.IP)
 	return n, nil
 }
 
@@ -55,6 +56,9 @@ func (s *server) listNodes(w http.ResponseWriter, r *http.Request) error {
 		out[i].UpgradeAvailable = s.canUpgrade(out[i])
 	}
 	s.mu.Unlock()
+	for i := range out {
+		out[i].IPGeo = s.geo.Lookup(out[i].IP)
+	}
 	output(w, 200, out)
 	return nil
 }

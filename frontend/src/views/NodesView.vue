@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GeoAttribution from '@/components/GeoAttribution.vue'
+import IpDetails from '@/components/IpDetails.vue'
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NSpace, NTag, NTooltip, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
@@ -235,11 +237,8 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
   {
     title: 'IP',
     key: 'ip',
-    width: 110,
-    render(row) {
-      const ip = row.ip || '-'
-      return h(NTooltip, {}, { trigger: () => h('span', { class: 'mono nowrap-ellipsis' }, ip), default: () => ip })
-    },
+    width: 150,
+    render: (row) => h(IpDetails, { ip: row.ip, geo: row.ip_geo }),
   },
   {
     title: 'CPU / 内存',
@@ -405,7 +404,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
       :data="nodes"
       :loading="loading"
       :row-key="(row: NodeItem) => row.id"
-      :scroll-x="1010"
+      :scroll-x="1050"
       size="small"
     />
   </n-card>
@@ -437,7 +436,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
         <div v-if="row.remark" class="mc-remark">{{ row.remark }}</div>
 
         <div class="mc-grid mono">
-          <div><span class="mc-k">IP</span><span>{{ row.ip || '-' }}</span></div>
+          <div><span class="mc-k">IP</span><IpDetails :ip="row.ip" :geo="row.ip_geo" /></div>
           <div><span class="mc-k">版本</span><span>{{ row.agent_version || '-' }}</span></div>
           <div>
             <span class="mc-k">CPU/内存</span>
@@ -483,6 +482,7 @@ const columns = computed<DataTableColumns<NodeItem>>(() => [
     :target-version="sysInfo?.agent_version"
     @upgraded="handleUpgraded"
   />
+  <GeoAttribution />
 </template>
 
 <style scoped>

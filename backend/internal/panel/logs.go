@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"forward-go/internal/ipgeo"
 	"forward-go/internal/logbuf"
 	"forward-go/internal/proto"
 )
@@ -52,15 +53,16 @@ var auditRoutes = map[string]auditSpec{
 }
 
 type auditRow struct {
-	ID         int64  `json:"id"`
-	TS         int64  `json:"ts"`
-	IP         string `json:"ip"`
-	Username   string `json:"username"`
-	Action     string `json:"action"`
-	TargetType string `json:"target_type"`
-	TargetID   string `json:"target_id"`
-	Detail     string `json:"detail"`
-	Success    bool   `json:"success"`
+	IPGeo      *ipgeo.Info `json:"ip_geo,omitempty"`
+	ID         int64       `json:"id"`
+	TS         int64       `json:"ts"`
+	IP         string      `json:"ip"`
+	Username   string      `json:"username"`
+	Action     string      `json:"action"`
+	TargetType string      `json:"target_type"`
+	TargetID   string      `json:"target_id"`
+	Detail     string      `json:"detail"`
+	Success    bool        `json:"success"`
 }
 type auditKey struct{}
 
@@ -290,6 +292,7 @@ func (s *server) auditLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 	out, err := queryPage(r, s.db, "id,ts,ip,username,action,target_type,target_id,detail,success", "FROM audit_logs", " ORDER BY ts DESC,id DESC", f, n, off, func(row *sql.Rows) (a auditRow, err error) {
 		err = row.Scan(&a.ID, &a.TS, &a.IP, &a.Username, &a.Action, &a.TargetType, &a.TargetID, &a.Detail, &a.Success)
+		a.IPGeo = s.geo.Lookup(a.IP)
 		return
 	})
 	if err != nil {
@@ -336,6 +339,7 @@ func (s *server) systemLogs(w http.ResponseWriter, r *http.Request) error {
 }
 
 type connItem struct {
+	IPGeo *ipgeo.Info `json:"ip_geo,omitempty"`
 	proto.ConnEvent
 	RuleName string `json:"rule_name"`
 	NodeName string `json:"node_name"`
@@ -377,6 +381,7 @@ func (s *server) connectionLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 	out, err := queryPage(r, s.db, "c.ts,c.rule_id,c.proto,c.src_ip,c.src_port,r.name,n.name", connFrom, " ORDER BY c.ts DESC,c.id DESC", f, n, off, func(row *sql.Rows) (c connItem, err error) {
 		err = row.Scan(&c.TS, &c.RuleID, &c.Proto, &c.SrcIP, &c.SrcPort, &c.RuleName, &c.NodeName)
+		c.IPGeo = s.geo.Lookup(c.SrcIP)
 		return
 	})
 	if err != nil {
@@ -410,9 +415,10 @@ func (s *server) topConnectionIPs(w http.ResponseWriter, r *http.Request) error 
 	}
 	defer rows.Close()
 	type item struct {
-		IP    string `json:"ip"`
-		Count int64  `json:"count"`
-		Seen  int64  `json:"last_seen"`
+		IPGeo *ipgeo.Info `json:"ip_geo,omitempty"`
+		IP    string      `json:"ip"`
+		Count int64       `json:"count"`
+		Seen  int64       `json:"last_seen"`
 	}
 	out := []item{}
 	for rows.Next() {
@@ -420,6 +426,7 @@ func (s *server) topConnectionIPs(w http.ResponseWriter, r *http.Request) error 
 		if err := rows.Scan(&i.IP, &i.Count, &i.Seen); err != nil {
 			return err
 		}
+		i.IPGeo = s.geo.Lookup(i.IP)
 		out = append(out, i)
 	}
 	if err = rows.Err(); err != nil {

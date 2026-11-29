@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"forward-go/internal/ipgeo"
 	"forward-go/internal/logbuf"
 	"forward-go/web"
 )
@@ -27,6 +28,7 @@ const coreReleaseVersion = "2.9.6"
 const defaultDataDir = "/var/lib/forward-go"
 
 type server struct {
+	geo                           *ipgeo.Resolver
 	db                            *sql.DB
 	version, agentVersion, secret string
 	settingsMu                    sync.Mutex // serializes settings persistence and live publication
@@ -310,6 +312,8 @@ func Run(ctx context.Context, version, agentVersion string) error {
 	if _, err = db.Exec(`UPDATE rules SET status='pending',status_msg=''`); err != nil {
 		return err
 	}
+	s.geo = ipgeo.Open("/opt/ipgeo")
+	defer s.geo.Close()
 	h := &http.Server{Addr: listen, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	routes := os.DirFS(proxyRouteDir)

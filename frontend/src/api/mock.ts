@@ -25,7 +25,7 @@ let nextNodeId = 5
 let nextRuleId = 5
 let isInitialized = true
 
-let mockPanel: PanelSettings = { panel_url: 'http://panel.example.test:18888', trusted_proxies: '', detected_proxies: ['127.0.0.1', '::1', '172.31.0.1'] }
+let mockPanel: PanelSettings = { panel_url: 'http://panel.example.test:18888', trusted_proxies: '', detected_proxies: ['127.0.0.1', '::1', '172.31.0.1'], cloudflare_proxy: true }
 let mockRetention: RetentionSettings = { audit_log_days: 90, conn_log_days: 7, traffic_history_days: 90 }
 
 const mockAutoBackup: AutoBackupStatus = {

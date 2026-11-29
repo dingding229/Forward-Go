@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GeoAttribution from '@/components/GeoAttribution.vue'
+import IpDetails from '@/components/IpDetails.vue'
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
@@ -418,7 +420,7 @@ const auditColumns: DataTableColumns<AuditLogItem> = [
     title: '来源 IP',
     key: 'ip',
     width: 128,
-    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, row.ip || '-'),
+    render: (row) => h(IpDetails, { ip: row.ip, geo: row.ip_geo }),
   },
   {
     title: '操作类型',
@@ -467,7 +469,7 @@ const connColumns: DataTableColumns<ConnLogItem> = [
     title: '来源 IP:端口',
     key: 'src',
     width: 175,
-    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, `${row.src_ip}:${row.src_port}`),
+    render: (row) => h(IpDetails, { ip: row.src_ip, port: row.src_port, geo: row.ip_geo }),
   },
 ]
 
@@ -537,7 +539,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
             <div class="am-meta mono">
               <span>{{ row.username || '-' }}</span>
               <span>·</span>
-              <span>{{ row.ip || '-' }}</span>
+              <IpDetails :ip="row.ip" :geo="row.ip_geo" />
               <template v-if="row.target_type">
                 <span>·</span>
                 <span>{{ row.target_id ? `${row.target_type} #${row.target_id}` : row.target_type }}</span>
@@ -694,7 +696,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
           <div v-if="topIps.length > 0">
             <div v-for="item in topIps" :key="item.ip" class="ip-item">
               <div class="ip-top">
-                <span class="mono" style="font-weight: 600">{{ item.ip }}</span>
+                <IpDetails :ip="item.ip" :geo="item.ip_geo" />
                 <span class="mono" style="color: var(--fg-primary); font-weight: 600">{{ item.count }} 次</span>
               </div>
               <div class="ip-bar">
@@ -708,6 +710,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 
         <div style="min-width: 0">
           <n-data-table
+            v-if="!isMobile"
             :columns="connColumns"
             :data="connItems"
             :loading="connLoading"
@@ -715,6 +718,19 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
             :scroll-x="680"
             size="small"
           />
+          <n-spin v-else :show="connLoading">
+            <div v-if="connItems.length" class="audit-mobile-list">
+              <div v-for="row in connItems" :key="`${row.ts}-${row.rule_id}-${row.src_ip}-${row.src_port}`" class="am-card">
+                <div class="am-head">
+                  <n-tag size="tiny" :bordered="false">{{ row.proto.toUpperCase() }}</n-tag>
+                  <span class="mono am-ts">{{ formatTime(row.ts) }}</span>
+                </div>
+                <div class="am-detail">{{ row.node_name }} / {{ row.rule_name }}</div>
+                <IpDetails :ip="row.src_ip" :port="row.src_port" :geo="row.ip_geo" />
+              </div>
+            </div>
+            <n-empty v-else description="暂无连接明细" size="small" style="padding: 24px 0" />
+          </n-spin>
           <div class="pager">
             <span>共 {{ connTotal }} 条连接明细</span>
             <div class="pager-btns">
@@ -727,6 +743,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
       </div>
     </div>
   </n-card>
+  <GeoAttribution />
 </template>
 
 <style scoped>

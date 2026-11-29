@@ -3,6 +3,7 @@ package panel
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -178,6 +179,41 @@ func parseDefaultGateways(r io.Reader, ipv6 bool) ([]netip.Addr, error) {
 	return out, scan.Err()
 }
 
+// These snapshots are checked in for local tests and replaced in the image
+// build only with byte-for-byte verified data from Cloudflare.
+//
+//go:embed cloudflare/ips-v4
+var cloudflareV4 string
+
+//go:embed cloudflare/ips-v6
+var cloudflareV6 string
+
+var cloudflareNetworks = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, text := range []string{cloudflareV4, cloudflareV6} {
+		for _, part := range strings.Fields(text) {
+			out = append(out, netip.MustParsePrefix(part))
+		}
+	}
+	return out
+}()
+
+func fromCloudflare(ip netip.Addr) bool {
+	for _, prefix := range cloudflareNetworks {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func singleForwardedIP(r *http.Request, header string) (netip.Addr, bool) {
+	if values := r.Header.Values(header); len(values) == 1 {
+		return forwardedAddr(values[0])
+	}
+	return netip.Addr{}, false
+}
+
 func forwardedAddr(value string) (netip.Addr, bool) {
 	ip, err := netip.ParseAddr(strings.TrimSpace(value))
 	return ip.Unmap(), err == nil && ip.Zone() == ""
@@ -205,13 +241,21 @@ func (s *server) clientIP(r *http.Request) string {
 		}
 		return false
 	}
-	if !trusted(ip) {
+	cf := fromCloudflare(ip)
+	if !cf && !trusted(ip) {
 		return ip.String()
 	}
 	xff := r.Header.Values("X-Forwarded-For")
+	if cf {
+		if addr, ok := singleForwardedIP(r, "CF-Connecting-IP"); ok {
+			return addr.String()
+		}
+	}
 	if len(xff) == 0 {
-		if real := r.Header.Values("X-Real-IP"); len(real) == 1 {
-			if addr, ok := forwardedAddr(real[0]); ok {
+		// A direct Cloudflare peer without its source header does not vouch
+		// for the client-provided X-Real-IP fallback.
+		if !cf {
+			if addr, ok := singleForwardedIP(r, "X-Real-IP"); ok {
 				return addr.String()
 			}
 		}
@@ -224,6 +268,12 @@ func (s *server) clientIP(r *http.Request) string {
 			return ip.String()
 		}
 		ip = next
+		if fromCloudflare(ip) {
+			if addr, ok := singleForwardedIP(r, "CF-Connecting-IP"); ok {
+				return addr.String()
+			}
+			continue
+		}
 		if !trusted(ip) {
 			break
 		}
