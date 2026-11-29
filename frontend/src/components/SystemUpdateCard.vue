@@ -56,43 +56,72 @@ function clearTimers() {
   }
 }
 
+function resetUpgradeTracking() {
+  upgradeTriggered = false
+  expectedVersion = ''
+  previousVersion = ''
+}
+
+function hasUpgradeContext(): boolean {
+  return upgradeTriggered || Boolean(previousVersion || expectedVersion)
+}
+
+function isVersionUpgraded(currentVer?: string | null): boolean {
+  const ver = (currentVer || '').trim()
+  if (!ver) return false
+  return Boolean(
+    (expectedVersion && ver === expectedVersion) ||
+      (previousVersion && ver !== previousVersion),
+  )
+}
+
+function finishUpgradeSuccess(newVersion: string) {
+  resetUpgradeTracking()
+  clearTimers()
+  message.success(`面板已升级至 ${newVersion}，即将刷新页面`)
+  window.setTimeout(() => window.location.reload(), 600)
+}
+
+function finishUpgradeFailure(upd: SystemUpdateStatus, fallbackMsg?: string) {
+  resetUpgradeTracking()
+  clearTimers()
+  status.value = upd
+  emit('updated')
+  if (upd.error) {
+    if (upd.state !== 'failed') {
+      restartTimeoutError.value = `升级失败：${upd.error}`
+    }
+    message.error(`升级失败：${upd.error}`)
+  } else if (fallbackMsg) {
+    restartTimeoutError.value = fallbackMsg
+    message.error(fallbackMsg)
+  }
+}
+
 async function pollRestartRecovery() {
   if (Date.now() > restartDeadline) {
     restartTimeoutError.value = '等待面板重启超时（已超过 120 秒），请检查服务器容器日志或手动刷新页面。'
-    upgradeTriggered = false
+    resetUpgradeTracking()
     clearTimers()
     return
   }
   try {
     const info = await systemApi.info()
-    const changed = Boolean(
-      (expectedVersion && info.version === expectedVersion) ||
-        (previousVersion && info.version && info.version !== previousVersion),
-    )
-    if (changed) {
-      upgradeTriggered = false
-      clearTimers()
-      message.success(`面板已升级至 ${info.version}，即将刷新页面`)
-      window.setTimeout(() => window.location.reload(), 600)
+    if (isVersionUpgraded(info.version)) {
+      finishUpgradeSuccess(info.version)
       return
     }
     // 面板已响应但仍是旧版本：检查 /api/system/update 区分“尚未重启完”与“升级失败已回退”
     try {
       const upd = await systemApi.updateStatus()
+      if (isVersionUpgraded(upd.current)) {
+        status.value = upd
+        finishUpgradeSuccess(upd.current)
+        return
+      }
       status.value = upd
       if (!UPGRADE_ACTIVE_STATES.includes(upd.state)) {
-        upgradeTriggered = false
-        clearTimers()
-        emit('updated')
-        if (upd.error) {
-          if (upd.state !== 'failed') {
-            restartTimeoutError.value = `升级失败：${upd.error}`
-          }
-          message.error(`升级失败：${upd.error}`)
-        } else {
-          restartTimeoutError.value = '面板已恢复但仍为旧版本，升级未生效或已回退，请查看服务器日志。'
-          message.error('面板已恢复但仍为旧版本，升级未生效或已回退')
-        }
+        finishUpgradeFailure(upd, '面板已恢复但仍为旧版本，升级未生效或已回退，请查看服务器日志。')
         return
       }
     } catch {
@@ -132,19 +161,50 @@ function scheduleStatusPoll() {
 async function loadStatus(silent = false) {
   if (!silent) loading.value = true
   try {
+    const prevState = status.value?.state || ''
+    const hadActiveState = UPGRADE_ACTIVE_STATES.includes(prevState)
+    const wasUpgrading = hasUpgradeContext() || hadActiveState
+
     const next = await systemApi.updateStatus()
     status.value = next
+
+    // 若本页发起过升级或之前处于升级中，先检查版本是否已经更新（防止面板快速重启直接跳到 idle 错过 restarting）
+    if (wasUpgrading && isVersionUpgraded(next.current)) {
+      finishUpgradeSuccess(next.current)
+      return
+    }
+
     if (UPGRADE_ACTIVE_STATES.includes(next.state)) {
-      expectedVersion = next.latest || expectedVersion
-      previousVersion = next.current || previousVersion
-    } else if (next.state === 'failed' || next.state === 'idle') {
-      upgradeTriggered = false
+      previousVersion = previousVersion || next.current || ''
+      expectedVersion = expectedVersion || next.latest || ''
+      if (next.state === 'restarting') {
+        startRestartWatch()
+      } else {
+        scheduleStatusPoll()
+      }
+      return
     }
-    if (next.state === 'restarting') {
-      startRestartWatch()
-    } else {
-      scheduleStatusPoll()
+
+    if (next.state === 'failed' || next.state === 'idle') {
+      if (wasUpgrading) {
+        if (next.error) {
+          finishUpgradeFailure(next)
+          return
+        }
+        if (next.state === 'failed') {
+          finishUpgradeFailure(next, '升级失败，请查看服务器日志。')
+          return
+        }
+        if (hadActiveState) {
+          finishUpgradeFailure(next, '面板已恢复但仍为旧版本，升级未生效或已回退，请查看服务器日志。')
+          return
+        }
+      }
+      resetUpgradeTracking()
+      return
     }
+
+    scheduleStatusPoll()
   } catch (err) {
     const lastState = status.value?.state || ''
     if (upgradeTriggered || UPGRADE_ACTIVE_STATES.includes(lastState)) {
