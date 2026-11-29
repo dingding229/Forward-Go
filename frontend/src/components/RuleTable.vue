@@ -427,9 +427,14 @@ const scrollWidth = computed(() => columns.value.reduce((total, col) => total + 
           <span>{{ row.listen_addr || '0.0.0.0' }}:{{ row.listen_port }}</span>
           <span class="rm-arrow">→</span>
           <span>{{ row.remote }}</span>
-          <n-tag v-if="row.extra_remotes?.length" size="tiny" type="info" :bordered="false">
-            +{{ row.extra_remotes.length }}
-          </n-tag>
+          <n-tooltip v-if="row.extra_remotes?.length" trigger="click">
+            <template #trigger><n-tag size="tiny" type="info" :bordered="false">+{{ row.extra_remotes.length }}</n-tag></template>
+            <div style="max-width: 235px; overflow-wrap: anywhere">
+              <div v-for="target in row.extra_remotes" :key="target">
+                {{ target }}<span v-if="geoText(row.target_geo?.[target])"> · {{ geoText(row.target_geo?.[target]) }}</span>
+              </div>
+            </div>
+          </n-tooltip>
         </div>
         <div v-if="geoText(row.target_geo?.[row.remote])" class="rm-target-geo">{{ geoText(row.target_geo?.[row.remote]) }}</div>
 

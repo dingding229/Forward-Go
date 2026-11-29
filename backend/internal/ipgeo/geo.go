@@ -21,6 +21,8 @@ import (
 	"sync"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 )
 
 //go:embed checksums.txt
@@ -215,13 +217,37 @@ func localLabel(ip netip.Addr) string {
 }
 
 func formatRegion(raw string) string {
+	fields := strings.Split(raw, "|")
+	originalCountry := fields[0]
+	// The pinned XDB uses country|province|city|ISP|country-code. Keep
+	// upstream province/city/ISP names; use localized country names.
+	if len(fields) == 5 {
+		code := strings.TrimSpace(fields[4])
+		if len(code) == 2 && code[0] >= 'A' && code[0] <= 'Z' && code[1] >= 'A' && code[1] <= 'Z' {
+			fields = fields[:4]
+			switch code {
+			case "HK":
+				fields[0] = "中国香港"
+			case "MO":
+				fields[0] = "中国澳门"
+			case "TW":
+				fields[0] = "中国台湾"
+			default:
+				if region, err := language.ParseRegion(code); err == nil && code != "ZZ" {
+					if name := display.SimplifiedChinese.Regions().Name(region); name != "" {
+						fields[0] = name
+					}
+				}
+			}
+		}
+	}
 	var parts []string
-	for _, value := range strings.Split(raw, "|") {
+	for i, value := range fields {
 		value = strings.TrimSpace(value)
-		if value == "" || value == "0" {
+		if value == "" || value == "0" || i > 0 && strings.EqualFold(value, originalCountry) {
 			continue
 		}
-		if len(parts) == 0 || parts[len(parts)-1] != value {
+		if len(parts) == 0 || !strings.EqualFold(parts[len(parts)-1], value) {
 			parts = append(parts, value)
 		}
 	}

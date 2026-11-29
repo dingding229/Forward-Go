@@ -48,3 +48,16 @@ func TestASNRangesRejectOverlap(t *testing.T) {
 		t.Fatal("overlap accepted")
 	}
 }
+
+func TestLocalizedRegionFormatting(t *testing.T) {
+	for raw, want := range map[string]string{
+		"United States|California|Mountain View|Google LLC|US": "美国 California Mountain View Google LLC",
+		"China|Hong Kong|Hong Kong|0|HK":                       "中国香港 Hong Kong",
+		"Hong Kong|Hong Kong|0|0|HK":                           "中国香港",
+		"中国|北京市|北京市|百度|CN":                                     "中国 北京市 百度",
+	} {
+		if got := formatRegion(raw); got != want {
+			t.Errorf("%q: %q, want %q", raw, got, want)
+		}
+	}
+}
