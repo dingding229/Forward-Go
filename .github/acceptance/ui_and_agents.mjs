@@ -59,7 +59,7 @@ try {
 
   // Start real v2.4.0 dual-stack agent (localhost resolves 127.0.0.1 + ::1)
   const d1 = join(tmp, 'agent-240-data'); mkdirSync(d1, { recursive: true });
-  const a1 = spawn(join(tmp, 't23-core/fwd-agent-240'), [], {
+  const a1 = spawn('sudo', ['-E', join(tmp, 't23-core/fwd-agent-240')], {
     env: { ...process.env, PANEL_URL: 'http://localhost:18618', NODE_TOKEN: n1.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d1 },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -68,7 +68,7 @@ try {
   procs.push(a1);
   // Start real legacy v2.3.3 agent
   const d2 = join(tmp, 'agent-233-data'); mkdirSync(d2, { recursive: true });
-  const a2 = spawn(join(tmp, 't23-core/v233/fwd-agent-linux-amd64'), [], {
+  const a2 = spawn('sudo', ['-E', join(tmp, 't23-core/v233/fwd-agent-linux-amd64')], {
     env: { ...process.env, PANEL_URL: 'http://127.0.0.1:18618', NODE_TOKEN: n2.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d2 },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -176,6 +176,6 @@ try {
   await writeFile(join(shots, 'ui-agents-result.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {
-  for (const p of procs) { try { p.kill('SIGTERM'); } catch {} }
+  spawnSync('sudo', ['pkill', '-f', 'fwd-agent']);
   spawnSync('docker', ['rm', '-f', container]);
 }
