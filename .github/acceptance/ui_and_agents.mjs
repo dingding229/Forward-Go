@@ -57,7 +57,7 @@ try {
   const n2 = await req('/api/nodes', { method: 'POST', headers, body: JSON.stringify({ name: 'PortChannel Zero 香港', remark: 'v2.3.3 兼容' }) });
   const n3 = await req('/api/nodes', { method: 'POST', headers, body: JSON.stringify({ name: 'BandwagonHost 洛杉矶', remark: '公网双栈展示' }) });
 
-  // Start real v2.4.0 dual-stack agent (localhost resolves 127.0.0.1 + ::1)
+  // Start real v2.4.0 dual-stack agent first (localhost resolves 127.0.0.1 + ::1)
   const d1 = join(tmp, 'agent-240-data'); mkdirSync(d1, { recursive: true });
   const a1 = spawn('sudo', ['-E', join(tmp, 't23-core/fwd-agent-240')], {
     env: { ...process.env, PANEL_URL: 'http://localhost:18618', NODE_TOKEN: n1.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d1 },
@@ -66,15 +66,6 @@ try {
   let a1Err = '';
   a1.stderr.on('data', d => { a1Err += d.toString(); });
   procs.push(a1);
-  // Start real legacy v2.3.3 agent
-  const d2 = join(tmp, 'agent-233-data'); mkdirSync(d2, { recursive: true });
-  const a2 = spawn('sudo', ['-E', join(tmp, 't23-core/v233/fwd-agent-linux-amd64')], {
-    env: { ...process.env, PANEL_URL: 'http://127.0.0.1:18618', NODE_TOKEN: n2.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d2 },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let a2Err = '';
-  a2.stderr.on('data', d => { a2Err += d.toString(); });
-  procs.push(a2);
 
   let lastNodes = [];
   const dualNode = await until(async () => {
@@ -86,6 +77,17 @@ try {
     console.error('a1 stderr:', a1Err.slice(-800));
     throw e;
   });
+
+  // Start real legacy v2.3.3 agent after a1 finishes nftables init
+  const d2 = join(tmp, 'agent-233-data'); mkdirSync(d2, { recursive: true });
+  const a2 = spawn('sudo', ['-E', join(tmp, 't23-core/v233/fwd-agent-linux-amd64')], {
+    env: { ...process.env, PANEL_URL: 'http://127.0.0.1:18618', NODE_TOKEN: n2.token, CORE_BIN: join(tmp, 't23-core/fwd-core-240'), DATA_DIR: d2 },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let a2Err = '';
+  a2.stderr.on('data', d => { a2Err += d.toString(); });
+  procs.push(a2);
+
   const legacyNode = await until(async () => {
     lastNodes = await req('/api/nodes', { headers });
     const x = lastNodes.find(n => n.id === n2.id);
