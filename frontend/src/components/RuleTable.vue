@@ -45,10 +45,11 @@ const editingRule = ref<RuleItem | null>(null)
 const trafficModalOpen = ref(false)
 const trafficRule = ref<RuleItem | null>(null)
 const togglingIds = ref<Set<number>>(new Set())
-const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1440)
+const isMobile = computed(() => viewportWidth.value < 768)
 
 function handleResize() {
-  isMobile.value = window.innerWidth < 768
+  viewportWidth.value = window.innerWidth
 }
 
 onMounted(() => {
@@ -142,14 +143,22 @@ function geoText(geo?: IpGeo) {
 }
 
 const columns = computed<DataTableColumns<RuleItem>>(() => {
+  const remoteWidth = viewportWidth.value >= 1600 ? 220 : 120
   const cols: DataTableColumns<RuleItem> = [
     {
       title: '名称',
       key: 'name',
-      width: 116,
+      minWidth: 316,
       render(row) {
         return h('div', { style: 'display:flex;align-items:center;gap:5px;min-width:0' }, [
-          h('span', { class: 'nowrap-ellipsis', title: row.name, style: 'font-weight: 500' }, row.name),
+          h(
+            NTooltip,
+            {},
+            {
+              trigger: () => h('span', { class: 'nowrap-ellipsis', style: 'font-weight: 500' }, row.name),
+              default: () => row.name,
+            },
+          ),
           row.conn_log
             ? h(
                 NTooltip,
@@ -177,7 +186,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     cols.push({
       title: '节点',
       key: 'node_id',
-      width: 72,
+      width: 68,
       render(row) {
         const name = nodeNameMap.value.get(row.node_id) || `#${row.node_id}`
         return h(
@@ -214,7 +223,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
           NTooltip,
           {},
           {
-            trigger: () => h('span', { class: 'mono nowrap-ellipsis' }, addr),
+            trigger: () => h('span', { class: 'mono nowrap-ellipsis', style: 'font-size: 12.5px' }, addr),
             default: () => h('span', { class: 'mono' }, addr),
           },
         )
@@ -223,7 +232,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '目标',
       key: 'remote',
-      width: 138,
+      width: remoteWidth,
       render(row) {
         const extras = row.extra_remotes || []
         const healthMap = new Map<string, TargetHealth>()
@@ -311,7 +320,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '协议',
       key: 'protocol',
-      width: 86,
+      width: 76,
       render(row) {
         return h(NTag, { size: 'small', bordered: false, style: 'white-space: nowrap' }, () => row.protocol.toUpperCase())
       },
@@ -319,7 +328,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '状态',
       key: 'status',
-      width: 72,
+      width: 64,
       render(row) {
         const meta = statusMeta[row.status] || { type: 'default', label: row.status }
         const tag = h(NTag, { size: 'small', type: meta.type, bordered: false, style: 'white-space: nowrap' }, () => meta.label)
@@ -339,19 +348,19 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '上行',
       key: 'traffic_up',
-      width: 106,
-      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap' }, formatBytes(row.traffic_up)),
+      width: 98,
+      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12.5px' }, formatBytes(row.traffic_up)),
     },
     {
       title: '下行',
       key: 'traffic_down',
-      width: 106,
-      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap' }, formatBytes(row.traffic_down)),
+      width: 98,
+      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12.5px' }, formatBytes(row.traffic_down)),
     },
     {
       title: '启用',
       key: 'enabled',
-      width: 54,
+      width: 50,
       render(row) {
         return h(NSwitch, {
           size: 'small',
@@ -364,14 +373,14 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '操作',
       key: 'actions',
-      width: 150,
+      width: 142,
       fixed: 'right',
       render(row) {
         return h(NSpace, { size: 2, wrap: false }, () => [
-          h(NButton, { size: 'tiny', quaternary: true, type: 'primary', style: 'padding: 0 5px', onClick: () => openTraffic(row) }, () => '流量'),
-          h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 5px', onClick: () => openEdit(row) }, () => '编辑'),
-          h(NButton, { size: 'tiny', quaternary: true, type: 'warning', style: 'padding: 0 5px', onClick: () => confirmResetTraffic(row) }, () => '清零'),
-          h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 5px', onClick: () => confirmDelete(row) }, () => '删除'),
+          h(NButton, { size: 'tiny', quaternary: true, type: 'primary', style: 'padding: 0 4px', onClick: () => openTraffic(row) }, () => '流量'),
+          h(NButton, { size: 'tiny', quaternary: true, style: 'padding: 0 4px', onClick: () => openEdit(row) }, () => '编辑'),
+          h(NButton, { size: 'tiny', quaternary: true, type: 'warning', style: 'padding: 0 4px', onClick: () => confirmResetTraffic(row) }, () => '清零'),
+          h(NButton, { size: 'tiny', quaternary: true, type: 'error', style: 'padding: 0 4px', onClick: () => confirmDelete(row) }, () => '删除'),
         ])
       },
     },
@@ -380,12 +389,18 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
   return cols
 })
 
-const scrollWidth = computed(() => columns.value.reduce((total, col) => total + ('width' in col ? Number(col.width) || 0 : 0), 0))
+const scrollWidth = computed(() =>
+  columns.value.reduce((total, col) => {
+    const w = 'width' in col && col.width ? Number(col.width) : 'minWidth' in col && col.minWidth ? Number(col.minWidth) : 0
+    return total + (Number.isFinite(w) ? w : 0)
+  }, 0),
+)
 </script>
 
 <template>
   <n-data-table
     v-if="!isMobile"
+    class="rule-table"
     :columns="columns"
     :data="rules"
     :loading="loading"
@@ -470,6 +485,12 @@ const scrollWidth = computed(() => columns.value.reduce((total, col) => total + 
 </template>
 
 <style>
+.rule-table .n-data-table-th,
+.rule-table .n-data-table-td {
+  padding: 8px 8px !important;
+  font-size: 13px;
+}
+
 .rm-target-geo { margin-top: 4px; color: var(--fg-text-2); font-size: 12px; overflow-wrap: anywhere; }
 .conn-log-icon {
   display: inline-flex;
