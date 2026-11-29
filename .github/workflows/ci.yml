@@ -1,4 +1,4 @@
-name: T24b v2.4.1 verify & live online upgrade
+name: T27 v2.4.2 verify & live online upgrade
 on:
   workflow_dispatch:
 permissions:
@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: v2.4.1
+          ref: v2.4.2
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -19,36 +19,39 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: 核对 Docker Hub 镜像索引（2.4.1 / 2.4 / latest、2.4.0 不变、2.3 仍是 2.3.3）
+      - name: 核对 Docker Hub 镜像索引（2.4.2 / 2.4 / latest、2.4.1 & 2.4.0 不变、2.3 仍是 2.3.3）
         run: |
           set -euo pipefail
           digest_of() { docker buildx imagetools inspect "dingding229/forward-go:$1" --format '{{json .Manifest.Digest}}' | tr -d '"'; }
-          d241=$(digest_of 2.4.1)
+          d242=$(digest_of 2.4.2)
           d24=$(digest_of 2.4)
           dlat=$(digest_of latest)
+          d241=$(digest_of 2.4.1)
           d240=$(digest_of 2.4.0)
           d23=$(digest_of 2.3)
           d233=$(digest_of 2.3.3)
-          echo "2.4.1=$d241"
+          echo "2.4.2=$d242"
           echo "2.4=$d24"
           echo "latest=$dlat"
+          echo "2.4.1=$d241"
           echo "2.4.0=$d240"
           echo "2.3=$d23"
           echo "2.3.3=$d233"
-          test "$d241" = "$d24"
-          test "$d241" = "$dlat"
+          test "$d242" = "$d24"
+          test "$d242" = "$dlat"
+          test "$d241" = "sha256:e362d2e8e8a2628d6c3e87a605ddca97676a8694295852235bc935ee1253382c"
           test "$d240" = "sha256:e4dc35fa57e431998abff3210b8b64f29ac372c949369c7bfc3662958ed0e847"
           test "$d23" = "$d233"
-          test "$d241" != "$d240"
-          raw=$(docker buildx imagetools inspect dingding229/forward-go:2.4.1 --raw)
+          test "$d242" != "$d241"
+          raw=$(docker buildx imagetools inspect dingding229/forward-go:2.4.2 --raw)
           echo "$raw" | jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | index("linux/amd64") != null and index("linux/arm64") != null'
-      - name: 使用正式公钥离线验签 v2.4.1 Release 清单与双架构面板升级包
+      - name: 使用正式公钥离线验签 v2.4.2 Release 清单与双架构面板升级包
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/rel241"
-          gh release download v2.4.1 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/rel241"
+          mkdir -p "$RUNNER_TEMP/rel242"
+          gh release download v2.4.2 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/rel242"
           cd backend
           mkdir -p cmd/verify-rel
           cat > cmd/verify-rel/main.go <<'GO'
@@ -67,9 +70,9 @@ jobs:
             raw, err := os.ReadFile(filepath.Join(dir, panelupdate.ManifestName)); must(err)
             sig, err := os.ReadFile(filepath.Join(dir, panelupdate.SignatureName)); must(err)
             for _, arch := range []string{"amd64", "arm64"} {
-              a, err := panelupdate.VerifyManifest(keys, raw, sig, "2.4.1", arch); must(err)
+              a, err := panelupdate.VerifyManifest(keys, raw, sig, "2.4.2", arch); must(err)
               psig, err := os.ReadFile(filepath.Join(dir, a.Name+".sig")); must(err)
-              must(panelupdate.VerifyPackageSignature(keys, psig, "2.4.1", arch, a))
+              must(panelupdate.VerifyPackageSignature(keys, psig, "2.4.2", arch, a))
               pkg, err := os.ReadFile(filepath.Join(dir, a.Name)); must(err)
               must(panelupdate.VerifyArchive(pkg, a))
               fmt.Printf("[OK] verified %s (%s, %d bytes)\n", a.Name, arch, a.Size)
@@ -77,25 +80,25 @@ jobs:
           }
           GO
           keys=$(awk 'NF && $1 !~ /^#/ {print $1}' ../release/signing.pub | paste -sd, -)
-          go run ./cmd/verify-rel "$keys" "$RUNNER_TEMP/rel241"
+          go run ./cmd/verify-rel "$keys" "$RUNNER_TEMP/rel242"
           rm -rf cmd/verify-rel
-      - name: 实测正式 2.4.0 镜像在线升级到正式 2.4.1（含重启持久化与截图）
+      - name: 实测正式 2.4.1 镜像在线升级到正式 2.4.2（含重启持久化与截图）
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk >/dev/null
-          mkdir -p "$RUNNER_TEMP/t24b-screens" "$RUNNER_TEMP/t24b-browser"
+          mkdir -p "$RUNNER_TEMP/t27-screens" "$RUNNER_TEMP/t27-browser"
           git fetch origin agy/t23c-acceptance --depth=1
-          git show origin/agy/t23c-acceptance:.github/acceptance/live_upgrade_241.mjs > "$RUNNER_TEMP/t24b-browser/live_upgrade_241.mjs"
-          cd "$RUNNER_TEMP/t24b-browser"
+          git show origin/agy/t23c-acceptance:.github/acceptance/live_upgrade_242.mjs > "$RUNNER_TEMP/t27-browser/live_upgrade_242.mjs"
+          cd "$RUNNER_TEMP/t27-browser"
           npm install --no-audit --no-fund --save-exact playwright@1.56.1 >/dev/null
           npx --no-install playwright install chromium >/dev/null
-          node live_upgrade_241.mjs
+          node live_upgrade_242.mjs
       - name: 上传实测在线升级截图与结果
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: T24b-真实在线升级240到241
-          path: ${{ runner.temp }}/t24b-screens/
+          name: T27-真实在线升级241到242
+          path: ${{ runner.temp }}/t27-screens/
           retention-days: 7
           if-no-files-found: warn
