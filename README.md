@@ -66,8 +66,11 @@ curl -fsSL https://panel.example.com/agent/install.sh | bash -s -- --panel https
 一般不需要，按需加到 `docker-compose.yml` 现有的 `environment` 下。例如将新库的自动备份保留份数预设为 14，并关闭版本检查：
 
 ```yaml
-  BACKUP_RETENTION: "14"
-  CHECK_UPDATE: "false"
+    environment:
+      PANEL_URL: "https://panel.example.com"
+      TZ: Asia/Shanghai
+      BACKUP_RETENTION: "14"
+      CHECK_UPDATE: "false"
 ```
 
 面板地址、可信代理、自动备份和日志保留只在数据库缺值时读取环境变量作为初始值；**之后以后台「系统设置」为准**，修改 Compose 不会覆盖数据库。未配置的可选项使用默认值。
