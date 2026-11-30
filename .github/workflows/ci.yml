@@ -152,20 +152,33 @@ jobs:
 
           docker pull dingding229/forward-go:2.4.2
           docker run -d --name t29-panel \
-            -p 18080:8080 \
-            -v "$PWD/t29-data:/data" \
-            -e ADMIN_USER=acceptance \
-            -e ADMIN_PASS='AcceptancePass123!' \
+            -p 18888:18888 \
+            -v "$PWD/t29-data:/var/lib/forward-go" \
+            -e PANEL_URL=http://127.0.0.1:18888 \
+            -e TZ=Asia/Shanghai \
             dingding229/forward-go:2.4.2
 
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:18080/api/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:18080/ >/dev/null 2>&1; then
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:18888/api/auth/status >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
 
-          BASE_URL=http://127.0.0.1:18080 \
+          SETUP_KEY=""
+          for i in $(seq 1 15); do
+            SETUP_KEY=$(docker logs t29-panel 2>&1 | sed -n 's/.*首次注册密钥: \([0-9a-f]\+\).*/\1/p' | head -n1)
+            if [ -n "$SETUP_KEY" ]; then break; fi
+            sleep 1
+          done
+          echo "SETUP_KEY_LEN=${#SETUP_KEY}"
+          test -n "$SETUP_KEY"
+
+          curl -sf -X POST http://127.0.0.1:18888/api/auth/setup \
+            -H 'Content-Type: application/json' \
+            -d "{\"username\":\"acceptance\",\"password\":\"AcceptancePass123!\",\"setup_key\":\"$SETUP_KEY\"}" >/dev/null
+
+          BASE_URL=http://127.0.0.1:18888 \
           ADMIN_USER=acceptance \
           ADMIN_PASS='AcceptancePass123!' \
           OUT_DIR=/tmp/t29-shots \
@@ -174,7 +187,7 @@ jobs:
       - name: 核对升级前备份与容器重启后持久化 2.4.3
         run: |
           set -euo pipefail
-          echo "=== /data tree after upgrade ==="
+          echo "=== /var/lib/forward-go tree after upgrade ==="
           find "$PWD/t29-data" -maxdepth 4 -ls
 
           BACKUP_FILES=$(find "$PWD/t29-data" -type f -name 'forward-go-pre-upgrade-2.4.3-*.sqlite')
@@ -184,18 +197,18 @@ jobs:
           echo "=== Restarting container t29-panel ==="
           docker restart t29-panel
           for i in $(seq 1 40); do
-            if curl -sf http://127.0.0.1:18080/api/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:18080/ >/dev/null 2>&1; then
+            if curl -sf http://127.0.0.1:18888/api/auth/status >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
           sleep 2
 
-          TOKEN=$(curl -sf -X POST http://127.0.0.1:18080/api/auth/login \
+          TOKEN=$(curl -sf -X POST http://127.0.0.1:18888/api/auth/login \
             -H 'Content-Type: application/json' \
             -d '{"username":"acceptance","password":"AcceptancePass123!"}' | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token);")
 
-          AFTER_RESTART=$(curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18080/api/system/update)
+          AFTER_RESTART=$(curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18888/api/system/update)
           echo "AFTER_RESTART_STATUS=$AFTER_RESTART"
 
           node -e '

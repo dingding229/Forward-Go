@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:18080';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:18888';
 const USER = process.env.ADMIN_USER || 'acceptance';
 const PASS = process.env.ADMIN_PASS || 'AcceptancePass123!';
 const OUT_DIR = process.env.OUT_DIR || '/tmp/t29-shots';
