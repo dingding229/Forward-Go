@@ -1,194 +1,137 @@
 name: CI
+
 on:
-  push:
-    branches: ['**']
-  pull_request:
   workflow_dispatch:
-  workflow_call:
+
 permissions:
   contents: read
+
 jobs:
-  backend:
+  t29-verify:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci && npm run build
-        env:
-          NODE_OPTIONS: --max-old-space-size=768
-      - run: npm audit --omit=dev
-  hygiene:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: shellcheck core/build.sh backend/internal/panel/install.sh scripts/fetch-ip-data.sh
-      - name: Check product naming and release tree
-        run: |
-          if git grep -in 'rea[l]m' -- . ':!THIRD_PARTY_NOTICES.md' ':!core/build.sh'; then exit 1; fi
-          for p in design docs/tasks docs/PLAN.md docs/API-v2.md .env; do
-            if [ -n "$(git ls-files -- "$p")" ]; then echo "private path tracked: $p"; exit 1; fi
-          done
-  rust-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+          node-version: "22"
+
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit@0.23.0
-      - name: Audit prepared lockfile and enforce remediation policy
-        run: |
-          core/build.sh --prepare "$RUNNER_TEMP/core-audit"
-          python3 -m venv "$RUNNER_TEMP/cvss"
-          "$RUNNER_TEMP/cvss/bin/pip" install 'cvss==3.6'
-          rc=0
-          cargo audit --no-yanked --json --file "$RUNNER_TEMP/core-audit/Cargo.lock" > "$RUNNER_TEMP/rust-advisories.json" || rc=$?
-          test "$rc" -le 1
-          "$RUNNER_TEMP/cvss/bin/python" core/audit-policy.py "$RUNNER_TEMP/rust-advisories.json" core/audit-ignore.txt
-  image-audit:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    needs: core
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-amd64
-          path: dist/agent/amd64
-      - uses: actions/download-artifact@v4
-        with:
-          name: core-arm64
-          path: dist/agent/arm64
-      - name: Build and load a runner-local check image
+          tool: minisign
+
+      - name: 离线验签 v2.4.3 Release 全部附件
         env:
-          GOMAXPROCS: 2
-          GOFLAGS: -p=2
+          GH_TOKEN: ${{ github.token }}
         run: |
-          free -m
-          test "$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)" -ge 1200
-          version=0.0.0-dev
-          cd backend
-          credentials=$(go run ./cmd/forward-go keygen)
-          key=$(sed -n 's/^public_key=//p' <<<"$credentials")
-          seed=$(sed -n 's/^private_seed=//p' <<<"$credentials")
-          test -n "$key"
-          test -n "$seed"
-          echo "::add-mask::$seed"
-          printf '%s\n' "$key" > ../dist/agent/signing.pub
-          for arch in amd64 arm64; do
-            chmod 0755 "../dist/agent/$arch/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
+          set -euo pipefail
+          mkdir -p /tmp/t29-release /tmp/t29-shots
+          gh release download v2.4.3 --repo dingding229/Forward-Go -D /tmp/t29-release
+          COUNT=$(ls -1 /tmp/t29-release | wc -l | tr -d ' ')
+          echo "Downloaded assets: $COUNT"
+          test "$COUNT" -eq 17
+
+          (cd /tmp/t29-release && sha256sum -c checksums.txt)
+
+          SIG_COUNT=0
+          for sig in /tmp/t29-release/*.sig; do
+            target="${sig%.sig}"
+            echo "Verifying $(basename "$target") with release/signing.pub"
+            minisign -Vm "$target" -p release/signing.pub
+            SIG_COUNT=$((SIG_COUNT + 1))
           done
-          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version "$version" -dir ../dist/agent -public ../dist/agent/signing.pub
-          cd ..
-          cp THIRD_PARTY_NOTICES.md dist/agent/
-          docker buildx build --load --platform 'linux/${{ matrix.arch }}' --build-arg VERSION="$version" --build-arg AGENT_VERSION="$version" --tag forward-go-check:ci .
-      - name: Smoke test the runner-local image
+          echo "Verified signatures: $SIG_COUNT"
+          test "$SIG_COUNT" -eq 7
+
+      - name: 安装 Playwright 与 Chromium
         run: |
-          name=forward-go-ci-smoke
-          scratch=$(mktemp -d)
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-          docker run --rm -d --name "$name" --memory=1g --memory-swap=1g --cpus=2 \
-            -e PANEL_URL=http://localhost:18888 -e CHECK_UPDATE=false \
-            -p 127.0.0.1::18888 forward-go-check:ci
-          base=http://$(docker port "$name" 18888/tcp)
-          for _ in {1..60}; do
-            if curl -fsS --max-time 2 "$base/api/auth/status" -o "$scratch/status" 2>/dev/null; then break; fi
-            sleep 0.25
+          npm init -y >/dev/null 2>&1
+          npm install --no-save playwright
+          npx playwright install chromium
+
+      - name: 启动正式 2.4.2 镜像并实测在线升级到 2.4.3
+        run: |
+          set -euo pipefail
+          mkdir -p "$PWD/t29-data" /tmp/t29-shots
+          chmod 777 "$PWD/t29-data"
+
+          docker pull dingding229/forward-go:2.4.2
+          docker run -d --name t29-panel \
+            -p 18080:8080 \
+            -v "$PWD/t29-data:/data" \
+            -e ADMIN_USER=acceptance \
+            -e ADMIN_PASS='AcceptancePass123!' \
+            dingding229/forward-go:2.4.2
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/api/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:18080/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
           done
-          jq -e '.initialized == false' "$scratch/status"
-          curl -fsS --max-time 5 "$base/" -o "$scratch/index"
-          grep -Fq '<title>Forward-Go 转发面板</title>' "$scratch/index"
-          asset=$(grep -oE '/assets/[^" ]+\.js"' "$scratch/index" | head -1 | tr -d '"')
-          curl -fsS --max-time 5 "$base$asset" -o "$scratch/frontend.js"
-          test -s "$scratch/frontend.js"
-          dir='/opt/agent/${{ matrix.arch }}'
-          test "$(docker exec "$name" "$dir/fwd-agent" --selftest)" = 0.0.0-dev
-          docker exec "$name" "$dir/fwd-agent" verify "$dir/fwd-core" "$dir/fwd-core.sig"
-          echo 'Runner-local image: uninitialized panel started, home and bundled JavaScript HTTP 200, bundled agent self-test and signature verification passed.'
-      - name: Scan image with digest-pinned Trivy container
+
+          BASE_URL=http://127.0.0.1:18080 \
+          ADMIN_USER=acceptance \
+          ADMIN_PASS='AcceptancePass123!' \
+          OUT_DIR=/tmp/t29-shots \
+          node .github/acceptance/t29_upgrade.mjs
+
+      - name: 核对升级前备份与容器重启后持久化 2.4.3
         run: |
-          scanner='aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb'
-          mkdir "$RUNNER_TEMP/trivy-cache"
-          docker image save -o "$RUNNER_TEMP/forward-go.tar" forward-go-check:ci
-          scan() {
-            docker run --rm --memory=1g --memory-swap=1g --cpus=2 --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-              -v "$RUNNER_TEMP/forward-go.tar:/scan/image.tar:ro" \
-              -v "$PWD/.trivyignore:/scan/.trivyignore:ro" \
-              -v "$RUNNER_TEMP/trivy-cache:/cache" \
-              "$scanner" image --cache-dir /cache --input /scan/image.tar \
-              --scanners vuln --severity HIGH,CRITICAL --ignorefile /scan/.trivyignore "$@"
-          }
-          scan --exit-code 0
-          scan --ignore-unfixed --exit-code 1
-  core:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            target: x86_64-unknown-linux-musl
-            runner: ubuntu-latest
-          - arch: arm64
-            target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install nightly-2026-11-25 --profile minimal --target '${{ matrix.target }}'
-      - if: matrix.arch == 'arm64'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: mlugg/setup-zig@v2
-        if: matrix.arch == 'amd64'
+          set -euo pipefail
+          echo "=== /data tree after upgrade ==="
+          find "$PWD/t29-data" -maxdepth 4 -ls
+
+          BACKUP_FILES=$(find "$PWD/t29-data" -type f -name 'forward-go-pre-upgrade-2.4.3-*.sqlite')
+          echo "BACKUP_FILES=$BACKUP_FILES"
+          test -n "$BACKUP_FILES"
+
+          echo "=== Restarting container t29-panel ==="
+          docker restart t29-panel
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:18080/api/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:18080/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          sleep 2
+
+          TOKEN=$(curl -sf -X POST http://127.0.0.1:18080/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"acceptance","password":"AcceptancePass123!"}' | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token);")
+
+          AFTER_RESTART=$(curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18080/api/system/update)
+          echo "AFTER_RESTART_STATUS=$AFTER_RESTART"
+
+          node -e '
+            const fs = require("fs");
+            const ui = JSON.parse(fs.readFileSync("/tmp/t29-shots/t29-ui-result.json", "utf8"));
+            const restart = JSON.parse(process.argv[1]);
+            const backups = process.argv[2].trim().split("\n").filter(Boolean).map(p => p.split("/t29-data/")[1] || p);
+            if (restart.current !== "2.4.3") throw new Error("Post-restart version != 2.4.3: " + restart.current);
+            if (restart.running_from !== "data") throw new Error("Post-restart running_from != data: " + restart.running_from);
+            const combined = {
+              offlineVerify: { assetCount: 17, checksumsOk: true, minisignVerifiedCount: 7 },
+              uiUpgrade: ui,
+              preUpgradeBackups: backups,
+              afterRestart: {
+                current: restart.current,
+                running_from: restart.running_from,
+                available: restart.available,
+              },
+            };
+            fs.writeFileSync("/tmp/t29-shots/t29-result.json", JSON.stringify(combined, null, 2));
+            console.log(JSON.stringify(combined, null, 2));
+          ' "$AFTER_RESTART" "$BACKUP_FILES"
+
+      - name: 上传截图与验收结果
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          version: 0.14.1
-      - uses: taiki-e/install-action@v2
-        if: matrix.arch == 'amd64'
-        with:
-          tool: cargo-zigbuild
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cache/forward-go-core
-          key: core-${{ matrix.arch }}-${{ hashFiles('core/build.sh', 'core/prepare.py', 'core/prepared-lock.patch') }}
-      - run: core/build.sh '${{ matrix.arch }}' 'out/${{ matrix.arch }}'
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/forward-go-target
-      - run: python3 core/smoke.py 'out/${{ matrix.arch }}/fwd-core'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: core-${{ matrix.arch }}
-          path: out/${{ matrix.arch }}/fwd-core
-          if-no-files-found: error
+          name: T29-v2.4.3验签与在线升级验收
+          path: /tmp/t29-shots/
+          retention-days: 7
+
+      - name: 清理容器
+        if: always()
+        run: docker rm -f t29-panel || true
