@@ -70,6 +70,9 @@ func (a agentAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respondError(w, missing("当前版本没有被控分发文件"))
 		return
 	}
+	if ver := manifestVersion(string(manifest)); ver != "" {
+		w.Header().Set("X-Agent-Version", ver)
+	}
 	if name == "/agent/checksums.txt" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		http.ServeContent(w, r, "checksums.txt", time.Time{}, strings.NewReader(string(manifest)))
@@ -104,6 +107,15 @@ func (a agentAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Checksum-Sha256", sum)
 	w.Header().Set("ETag", `"`+sum+`"`)
 	http.ServeContent(w, r, tool, time.Time{}, file)
+}
+
+func manifestVersion(manifest string) string {
+	for _, line := range strings.Split(manifest, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "# version="); ok && seal.Version(v) == v {
+			return v
+		}
+	}
+	return ""
 }
 
 func manifestChecksum(manifest, path string) string {

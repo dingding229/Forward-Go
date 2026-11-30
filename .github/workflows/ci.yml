@@ -42,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: shellcheck core/build.sh backend/internal/panel/install.sh scripts/fetch-ip-data.sh
       - name: Check product naming and release tree
         run: |
@@ -49,6 +51,59 @@ jobs:
           for p in design docs/tasks docs/PLAN.md docs/API-v2.md .env; do
             if [ -n "$(git ls-files -- "$p")" ]; then echo "private path tracked: $p"; exit 1; fi
           done
+      - name: Check AGENT_VERSION bump when agent or core changed
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys
+          from pathlib import Path
+
+          cur = Path("AGENT_VERSION").read_text().strip()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cur):
+              sys.exit(f"Invalid AGENT_VERSION: {cur!r}")
+
+          prev_tag = subprocess.run(
+              ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^"],
+              capture_output=True, text=True
+          ).stdout.strip()
+          if not prev_tag:
+              print("No previous tag found; AGENT_VERSION =", cur)
+              sys.exit(0)
+
+          agent_paths = [
+              "backend/cmd/fwd-agent",
+              "backend/internal/agent",
+              "backend/internal/proto",
+              "backend/internal/seal",
+              "backend/internal/logbuf",
+              "backend/internal/panel/install.sh",
+              "core",
+          ]
+          diff = subprocess.run(
+              ["git", "diff", "--name-only", f"{prev_tag}..HEAD", "--", *agent_paths],
+              capture_output=True, text=True, check=True
+          ).stdout.strip()
+          if not diff:
+              print(f"No agent/core changes since {prev_tag}; AGENT_VERSION remains {cur}")
+              sys.exit(0)
+
+          prev_file = subprocess.run(
+              ["git", "show", f"{prev_tag}:AGENT_VERSION"],
+              capture_output=True, text=True
+          )
+          prev_ver = prev_file.stdout.strip() if prev_file.returncode == 0 else prev_tag.lstrip("v")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", prev_ver):
+              print(f"Skipping comparison against non-semver previous version {prev_ver!r}")
+              sys.exit(0)
+
+          cur_t = tuple(int(x) for x in cur.split("."))
+          prev_t = tuple(int(x) for x in prev_ver.split("."))
+          if cur_t <= prev_t:
+              sys.exit(
+                  f"Agent/core files changed since {prev_tag} ({prev_ver}), "
+                  f"but AGENT_VERSION ({cur}) was not bumped.\nChanged files:\n{diff}"
+              )
+          print(f"AGENT_VERSION bumped {prev_ver} -> {cur} for changes since {prev_tag}")
+          PY
   rust-audit:
     runs-on: ubuntu-latest
     steps:
@@ -98,6 +153,8 @@ jobs:
           free -m
           test "$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)" -ge 1200
           version=0.0.0-dev
+          agent_version=$(tr -d '[:space:]' < AGENT_VERSION)
+          test -n "$agent_version"
           cd backend
           credentials=$(go run ./cmd/forward-go keygen)
           key=$(sed -n 's/^public_key=//p' <<<"$credentials")
@@ -108,12 +165,12 @@ jobs:
           printf '%s\n' "$key" > ../dist/agent/signing.pub
           for arch in amd64 arm64; do
             chmod 0755 "../dist/agent/$arch/fwd-core"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$agent_version -X forward-go/internal/seal.PublicKeys=$key" -o "../dist/agent/$arch/fwd-agent" ./cmd/fwd-agent
           done
-          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version "$version" -dir ../dist/agent -public ../dist/agent/signing.pub
+          RELEASE_SIGNING_KEY="$seed" go run ./cmd/release-assets -version "$agent_version" -dir ../dist/agent -public ../dist/agent/signing.pub
           cd ..
           cp THIRD_PARTY_NOTICES.md dist/agent/
-          docker buildx build --load --platform 'linux/${{ matrix.arch }}' --build-arg VERSION="$version" --build-arg AGENT_VERSION="$version" --tag forward-go-check:ci .
+          docker buildx build --load --platform 'linux/${{ matrix.arch }}' --build-arg VERSION="$version" --build-arg AGENT_VERSION="$agent_version" --tag forward-go-check:ci .
       - name: Smoke test the runner-local image
         run: |
           name=forward-go-ci-smoke
@@ -134,7 +191,8 @@ jobs:
           curl -fsS --max-time 5 "$base$asset" -o "$scratch/frontend.js"
           test -s "$scratch/frontend.js"
           dir='/opt/agent/${{ matrix.arch }}'
-          test "$(docker exec "$name" "$dir/fwd-agent" --selftest)" = 0.0.0-dev
+          agent_version=$(tr -d '[:space:]' < AGENT_VERSION)
+          test "$(docker exec "$name" "$dir/fwd-agent" --selftest)" = "$agent_version"
           docker exec "$name" "$dir/fwd-agent" verify "$dir/fwd-core" "$dir/fwd-core.sig"
           echo 'Runner-local image: uninitialized panel started, home and bundled JavaScript HTTP 200, bundled agent self-test and signature verification passed.'
       - name: Scan image with digest-pinned Trivy container

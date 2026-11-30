@@ -164,7 +164,7 @@ func (s *server) applyUpgradeStatus(id int64, v proto.UpgradeStatus) error {
 			return err
 		}
 		if n == 1 {
-			if _, err = tx.Exec(`UPDATE nodes SET core_version=? WHERE id=?`, coreReleaseVersion, id); err != nil {
+			if _, err = tx.Exec(`UPDATE nodes SET core_version=? WHERE id=?`, s.coreVersion(), id); err != nil {
 				return err
 			}
 		}

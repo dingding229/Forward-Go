@@ -344,7 +344,7 @@ func (s *server) applyStatuses(id int64, v proto.Statuses) error {
 }
 
 func (s *server) reconcileUpgradeOnHello(id int64, hello proto.Hello, now int64) error {
-	if hello.CoreVersion != coreReleaseVersion || hello.CoreRolling {
+	if hello.CoreVersion != s.coreVersion() || hello.CoreRolling {
 		return nil
 	}
 	var state, target string

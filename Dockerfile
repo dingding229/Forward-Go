@@ -40,18 +40,20 @@ WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN GOMAXPROCS=2 GOFLAGS=-p=2 go mod download
 COPY backend/ .
+COPY AGENT_VERSION /tmp/AGENT_VERSION
 COPY release/signing.pub /tmp/forward-go-signing.pub
 COPY --from=ip-data /out/cloudflare/ ./internal/panel/cloudflare/
 RUN rm -rf web/dist && mkdir -p web/dist
 COPY --from=frontend-gzip /work/frontend/dist/ ./web/dist/
 ARG VERSION=0.0.0-dev
-ARG AGENT_VERSION=0.0.0-dev
+ARG AGENT_VERSION=
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,id=forward-go-build,target=/root/.cache/go-build,sharing=locked \
     set -eu; export CGO_ENABLED=0 GOMAXPROCS=2 GOFLAGS=-p=2; \
     go test -p 2 -count=1 -run '^TestEmbeddedDist$' -v ./web; \
     keys=$(awk 'NF && $1 !~ /^#/ {print $1}' /tmp/forward-go-signing.pub | paste -sd, -); test -n "$keys"; \
-    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -p 2 -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.agentVersion=${AGENT_VERSION} -X forward-go/internal/seal.PublicKeys=$keys" -o /out/forward-go ./cmd/forward-go
+    agent_ver="${AGENT_VERSION:-$(tr -d '[:space:]' < /tmp/AGENT_VERSION)}"; test -n "$agent_ver"; \
+    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -p 2 -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.agentVersion=${agent_ver} -X forward-go/internal/seal.PublicKeys=$keys" -o /out/forward-go ./cmd/forward-go
 
 FROM scratch AS panel-assets
 COPY --from=go-build /out/forward-go /forward-go

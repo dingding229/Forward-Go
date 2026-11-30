@@ -176,7 +176,7 @@ func (s *server) systemInfo(w http.ResponseWriter, _ *http.Request) error {
 		PanelURL        string `json:"panel_url"`
 		LatestVersion   string `json:"latest_version,omitempty"`
 		UpdateAvailable bool   `json:"update_available"`
-	}{Version: s.version, AgentVersion: s.agentVersion, CoreVersion: coreReleaseVersion, PanelURL: s.settings().PanelURL}
+	}{Version: s.version, AgentVersion: s.agentVersion, CoreVersion: s.coreVersion(), PanelURL: s.settings().PanelURL}
 	if s.updater != nil {
 		view := s.updater.status()
 		out.LatestVersion, out.UpdateAvailable = view.Latest, view.Available

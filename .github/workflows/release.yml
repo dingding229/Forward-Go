@@ -51,6 +51,8 @@ jobs:
         id: identity
         run: |
           version=${GITHUB_REF_NAME#v}
+          agent_version=$(tr -d '[:space:]' < AGENT_VERSION)
+          [[ $agent_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid AGENT_VERSION: $agent_version" >&2; exit 1; }
           image=dingding229/forward-go
           minor=${version%.*}
           {
@@ -58,6 +60,7 @@ jobs:
             printf '%s:%s\n' "$image" "$version" "$image" "$minor" "$image" latest
             echo EOF
             echo "version=$version"
+            echo "agent_version=$agent_version"
           } >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@v2
         with:
@@ -69,31 +72,32 @@ jobs:
       - name: Sign both architectures and check their names
         env:
           VERSION: ${{ steps.identity.outputs.version }}
+          AGENT_VERSION: ${{ steps.identity.outputs.agent_version }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           cd backend
           keys=$(go run ./cmd/release-assets -check -public ../release/signing.pub)
-          flags="-s -w -X main.version=$VERSION -X forward-go/internal/seal.PublicKeys=$keys"
+          flags="-s -w -X main.version=$AGENT_VERSION -X forward-go/internal/seal.PublicKeys=$keys"
           for arch in amd64 arm64; do
             dir="../dist/agent/$arch"
             chmod 0755 "$dir/fwd-core"
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$flags" -o "$dir/fwd-agent" ./cmd/fwd-agent
             for file in "$dir/fwd-agent" "$dir/fwd-core"; do
-              echo "$file legacy-name count:"
-              if strings "$file" | grep -ic 'rea[l]m'; then exit 1; fi
+              echo "$file upstream-trace check:"
+              if strings "$file" | grep -iE 'rea[l]m|zhboner|kaminari|high efficiency relay|legacy config'; then exit 1; fi
             done
           done
           printf '%s\n' "$keys" > ../dist/agent/signing.pub
           cp ../THIRD_PARTY_NOTICES.md ../dist/agent/
-          go run ./cmd/release-assets -version "$VERSION" -dir ../dist/agent -public ../release/signing.pub
+          go run ./cmd/release-assets -version "$AGENT_VERSION" -dir ../dist/agent -public ../release/signing.pub
           cd ../dist/agent/amd64
           ./fwd-agent verify fwd-agent fwd-agent.sig
           ./fwd-agent verify fwd-core fwd-core.sig
-          test "$(./fwd-agent --selftest)" = "$VERSION"
+          test "$(./fwd-agent --selftest)" = "$AGENT_VERSION"
           ./fwd-core --version
       - uses: actions/upload-artifact@v4
         with:
-          name: distribution-${{ steps.identity.outputs.version }}
+          name: distribution-${{ steps.identity.outputs.agent_version }}
           path: dist/agent/
           if-no-files-found: error
       - uses: docker/setup-qemu-action@v3
@@ -103,9 +107,10 @@ jobs:
       - name: Build both panel upgrade programs without publishing an extra image
         env:
           VERSION: ${{ steps.identity.outputs.version }}
+          AGENT_VERSION: ${{ steps.identity.outputs.agent_version }}
         run: |
           docker buildx build --platform linux/amd64,linux/arm64 --target panel-assets \
-            --build-arg VERSION="$VERSION" --build-arg AGENT_VERSION="$VERSION" \
+            --build-arg VERSION="$VERSION" --build-arg AGENT_VERSION="$AGENT_VERSION" \
             --cache-from type=gha --output "type=local,dest=$RUNNER_TEMP/panel-upgrade-binaries" .
       - name: Sign panel packages and their version manifest
         env:
@@ -127,15 +132,17 @@ jobs:
           tags: ${{ steps.identity.outputs.tags }}
           build-args: |
             VERSION=${{ steps.identity.outputs.version }}
-            AGENT_VERSION=${{ steps.identity.outputs.version }}
+            AGENT_VERSION=${{ steps.identity.outputs.agent_version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Publish GitHub release attachments
         env:
           GH_TOKEN: ${{ github.token }}
+          AGENT_VERSION: ${{ steps.identity.outputs.agent_version }}
         run: |
           out=$(mktemp -d)
           for arch in amd64 arm64; do
+            tar -czf "$out/fwd-agent-v$AGENT_VERSION-linux-$arch.tar.gz" -C dist/agent "$arch" checksums.txt signing.pub
             tar -czf "$out/forward-go-linux-$arch.tar.gz" -C dist/agent "$arch" checksums.txt signing.pub THIRD_PARTY_NOTICES.md
             for tool in fwd-agent fwd-core; do
               cp "dist/agent/$arch/$tool" "$out/$tool-linux-$arch"

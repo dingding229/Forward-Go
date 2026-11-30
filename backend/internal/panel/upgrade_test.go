@@ -70,7 +70,7 @@ func TestReconcileUpgradeOnHello(t *testing.T) {
 
 	// 1. failed + new version hello -> done (no success audit)
 	id1 := seedNode("n1", "failed", "2.4.0", "升级超时")
-	if err := s.reconcileUpgradeOnHello(id1, proto.Hello{Version: "2.4.0", CoreVersion: coreReleaseVersion}, 100); err != nil {
+	if err := s.reconcileUpgradeOnHello(id1, proto.Hello{Version: "2.4.0", CoreVersion: s.coreVersion()}, 100); err != nil {
 		t.Fatalf("case 1: %v", err)
 	}
 	if st, msg := readUpgrade(id1); st != "done" || msg != "" {
@@ -82,7 +82,7 @@ func TestReconcileUpgradeOnHello(t *testing.T) {
 
 	// 2. failed + old version hello -> remains failed
 	id2 := seedNode("n2", "failed", "2.4.0", "升级超时")
-	if err := s.reconcileUpgradeOnHello(id2, proto.Hello{Version: "2.3.3", CoreVersion: coreReleaseVersion}, 100); err != nil {
+	if err := s.reconcileUpgradeOnHello(id2, proto.Hello{Version: "2.3.3", CoreVersion: s.coreVersion()}, 100); err != nil {
 		t.Fatalf("case 2: %v", err)
 	}
 	if st, msg := readUpgrade(id2); st != "failed" || msg != "升级超时" {
@@ -91,7 +91,7 @@ func TestReconcileUpgradeOnHello(t *testing.T) {
 
 	// 3. installing + target version hello -> done + success audit
 	id3 := seedNode("n3", "installing", "2.4.0", "")
-	if err := s.reconcileUpgradeOnHello(id3, proto.Hello{Version: "2.4.0", CoreVersion: coreReleaseVersion}, 100); err != nil {
+	if err := s.reconcileUpgradeOnHello(id3, proto.Hello{Version: "2.4.0", CoreVersion: s.coreVersion()}, 100); err != nil {
 		t.Fatalf("case 3: %v", err)
 	}
 	if st, msg := readUpgrade(id3); st != "done" || msg != "" {
@@ -103,7 +103,7 @@ func TestReconcileUpgradeOnHello(t *testing.T) {
 
 	// 4. pending + old version hello -> remains pending
 	id4 := seedNode("n4", "pending", "2.4.0", "")
-	if err := s.reconcileUpgradeOnHello(id4, proto.Hello{Version: "2.3.3", CoreVersion: coreReleaseVersion}, 100); err != nil {
+	if err := s.reconcileUpgradeOnHello(id4, proto.Hello{Version: "2.3.3", CoreVersion: s.coreVersion()}, 100); err != nil {
 		t.Fatalf("case 4: %v", err)
 	}
 	if st, _ := readUpgrade(id4); st != "pending" {

@@ -150,9 +150,9 @@ function handleLogout() {
         </div>
 
         <div v-if="!collapsed && sysInfo" class="sider-foot">
-          <div class="foot-title">集群版本</div>
+          <div class="foot-title">版本信息</div>
           <div class="foot-row">
-            <span>panel</span>
+            <span>主控面板</span>
             <span class="foot-ver-wrap">
               <span class="mono">{{ sysInfo.version }}</span>
               <n-tag
@@ -168,8 +168,8 @@ function handleLogout() {
               </n-tag>
             </span>
           </div>
-          <div class="foot-row"><span>fwd-agent</span><span class="mono">{{ sysInfo.agent_version || '-' }}</span></div>
-          <div class="foot-row"><span>fwd-core</span><span class="mono">{{ sysInfo.core_version || '-' }}</span></div>
+          <div class="foot-row"><span>内置被控</span><span class="mono">{{ sysInfo.agent_version || '-' }}</span></div>
+          <div class="foot-row"><span>转发内核</span><span class="mono">{{ sysInfo.core_version || '-' }}</span></div>
         </div>
       </div>
     </n-layout-sider>

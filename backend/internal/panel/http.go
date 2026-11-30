@@ -28,8 +28,11 @@ import (
 	"forward-go/web"
 )
 
-const coreReleaseVersion = "2.9.6"
 const defaultDataDir = "/var/lib/forward-go"
+
+func (s *server) coreVersion() string {
+	return s.agentVersion
+}
 
 type server struct {
 	geo                           *ipgeo.Resolver
@@ -52,6 +55,8 @@ type server struct {
 	logMu                         sync.Mutex
 	systemLog                     *logbuf.Ring[logbuf.Entry]
 	logWindows                    map[string]logWindow
+	topIPCacheMu                  sync.Mutex
+	topIPCache                    map[string]topIPCacheEntry
 	changelog                     []changelogEntry
 	releaseInfo                   releaseCache
 	autoBackup                    *autoBackupRunner
