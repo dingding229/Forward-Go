@@ -44,34 +44,34 @@ func coreConfig(r proto.Rule) []byte {
 	var b strings.Builder
 	switch r.Protocol {
 	case "udp":
-		b.WriteString("[network]\nno_tcp = true\nuse_udp = true\n\n")
+		b.WriteString("[proto]\ndisable_tcp = true\nenable_udp = true\n\n")
 	case "tcp+udp":
-		b.WriteString("[network]\nuse_udp = true\n\n")
+		b.WriteString("[proto]\nenable_udp = true\n\n")
 	}
 	writeEndpoint(&b, r)
 	return []byte(b.String())
 }
 
 func writeEndpoint(b *strings.Builder, r proto.Rule) {
-	b.WriteString("[[endpoints]]\n")
+	b.WriteString("[[tunnels]]\n")
 	field := func(k, v string) { fmt.Fprintf(b, "%s = %s\n", k, tomlString(v)) }
-	field("listen", net.JoinHostPort(r.ListenAddr, strconv.Itoa(r.ListenPort)))
-	field("remote", r.Remote)
+	field("bind", net.JoinHostPort(r.ListenAddr, strconv.Itoa(r.ListenPort)))
+	field("target", r.Remote)
 	if len(r.ExtraRemotes) > 0 {
 		extras := make([]string, len(r.ExtraRemotes))
 		for i, v := range r.ExtraRemotes {
 			extras[i] = tomlString(v)
 		}
-		fmt.Fprintf(b, "extra_remotes = [%s]\n", strings.Join(extras, ", "))
+		fmt.Fprintf(b, "extra_targets = [%s]\n", strings.Join(extras, ", "))
 		if r.Balance != "" {
-			field("balance", r.Balance)
+			field("lb_policy", r.Balance)
 		}
 	}
 	if r.ListenTransport != "" {
-		field("listen_transport", r.ListenTransport)
+		field("inbound_obfs", r.ListenTransport)
 	}
 	if r.RemoteTransport != "" {
-		field("remote_transport", r.RemoteTransport)
+		field("outbound_obfs", r.RemoteTransport)
 	}
 }
 
@@ -184,9 +184,8 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Normalize upstream build identifiers in diagnostics without injecting them
-// into the native service's own visible names.
-var coreBuildName = regexp.MustCompile(`(?i)[r]ealm(?:_core)?`)
+// Normalize internal build identifiers in diagnostics.
+var coreBuildName = regexp.MustCompile(`(?i)fwdengine(?:_core)?`)
 
 func (t *tail) diagnostic() string {
 	t.mu.Lock()

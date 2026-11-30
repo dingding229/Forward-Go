@@ -25,7 +25,7 @@ if [[ $arch == --prepare ]]; then
     exit 0
 fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"
-export RUSTFLAGS="--remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo -C target-feature=+crt-static"
+export RUSTFLAGS="--remap-path-prefix=$work=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo -Z location-detail=none -C target-feature=+crt-static"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 if [[ $arch == arm64 ]]; then
     # Native musl GCC accepts rustc's Cortex-A53 erratum linker option;
@@ -39,8 +39,8 @@ else
     cargo +nightly-2026-11-25 zigbuild --locked --release --target "$target" --no-default-features --features default-ring
 fi
 install -m 0755 "$CARGO_TARGET_DIR/$target/release/fwd-core" "$out/fwd-core"
-if strings "$out/fwd-core" | grep -ic 'rea[l]m'; then
-    echo 'upstream name leaked into executable' >&2
+if strings "$out/fwd-core" | grep -iE 'rea[l]m|zhboner|kaminari|high efficiency relay|legacy config|listen_transport|remote_transport|extra_remotes'; then
+    echo 'upstream identifier leaked into executable' >&2
     exit 1
 fi
 readelf -h "$out/fwd-core" | grep 'Machine:'

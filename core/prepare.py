@@ -4,11 +4,19 @@ from hashlib import sha256
 import re
 import subprocess
 
+repo_root = Path(__file__).resolve().parent.parent
+agent_version = (repo_root / "AGENT_VERSION").read_text().strip()
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", agent_version):
+    raise SystemExit(f"invalid AGENT_VERSION: {agent_version!r}")
+
 upstream = 're' + 'alm'
 for path in sorted(Path('.').rglob('*'), key=lambda p: len(p.parts), reverse=True):
     if path.is_file() and path.suffix in {'.rs', '.toml', '.lock'}:
         text = path.read_text()
         text = re.sub(upstream, lambda m: 'FWDENGINE' if m.group().isupper() else 'fwdengine', text, flags=re.I)
+        if path.name == 'Cargo.toml':
+            text = re.sub(r'^authors\s*=\s*\[.*?\]\s*$', 'authors = ["Forward-Go"]', text, flags=re.M)
+            text = re.sub(r'^repository\s*=\s*".*?"\s*$\n?', '', text, flags=re.M)
         path.write_text(text)
     if upstream in path.name:
         path.rename(path.with_name(path.name.replace(upstream, 'fwdengine')))
@@ -47,13 +55,141 @@ subprocess.run(["patch", "--batch", "--fuzz=0", str(lock),
 
 edit('Cargo.toml', '[[bin]]\nname = "fwdengine"', '[[bin]]\nname = "fwd-core"')
 edit('Cargo.toml', 'panic = "unwind"', 'panic = "abort"')
-edit('src/cmd/mod.rs', 'Command::new("fwdengine").about("A high efficiency relay tool")', 'Command::new("fwd-core").about("Forward-Go relay core")')
-edit('src/cmd/mod.rs', 'fwdengine [FLAGS] [OPTIONS]', 'fwd-core [FLAGS] [OPTIONS]')
+
+# Replace upstream version and env var with Forward-Go's own identity.
+edit('src/lib.rs', 'pub const VERSION: &str = env!("CARGO_PKG_VERSION");', f'pub const VERSION: &str = "{agent_version}";')
+edit('src/lib.rs', 'pub const ENV_CONFIG: &str = "FWDENGINE_CONF";', 'pub const ENV_CONFIG: &str = "FWD_CORE_CONF";')
+
+# Replace CLI identity, version output, usage, and drop upstream convert subcommand.
+edit('src/cmd/mod.rs', '    let ver = format!("{} {}", VERSION, FEATURES);', '    let ver = VERSION;')
+edit('src/cmd/mod.rs', 'Command::new("fwdengine").about("A high efficiency relay tool")', 'Command::new("fwd-core").about("Forward-Go relay engine")')
+edit('src/cmd/mod.rs', 'fwdengine [FLAGS] [OPTIONS]', 'fwd-core -c <CONFIG>')
+edit('src/cmd/mod.rs', '    let app = sub::add_all(app);\n', '')
+edit('src/cmd/mod.rs', '''    #[allow(clippy::single_match)]
+    match matches.subcommand() {
+        Some(("convert", sub_matches)) => {
+            sub::handle_convert(sub_matches);
+            return CmdInput::None;
+        }
+        _ => {}
+    };''', '')
+edit('src/cmd/mod.rs', '"fwdengine is running in the background"', '"fwd-core is running in the background"')
+edit('src/cmd/mod.rs', 'println!("fd: soft={}, hard={}", soft, hard);', 'println!("[fwd-core] nofile soft={} hard={}", soft, hard);')
+edit('src/cmd/flag.rs', 'Arg::new("listen_transport")', 'Arg::new("inbound_obfs")')
+edit('src/cmd/flag.rs', '.long("listen-transport")', '.long("inbound-obfs")')
+edit('src/cmd/flag.rs', 'Arg::new("remote_transport")', 'Arg::new("outbound_obfs")')
+edit('src/cmd/flag.rs', '.long("remote-transport")', '.long("outbound-obfs")')
+edit('src/conf/endpoint.rs', 'matches.get_one("listen_transport")', 'matches.get_one("inbound_obfs")')
+edit('src/conf/endpoint.rs', 'matches.get_one("remote_transport")', 'matches.get_one("outbound_obfs")')
+
+# Customize config schema to Forward-Go's own TOML fields and drop legacy fallback.
+edit('src/conf/mod.rs', '''    #[serde(default)]
+    #[serde(skip_serializing_if = "Config::is_empty")]
+    pub network: NetConf,
+
+    pub endpoints: Vec<EndpointConf>,''', '''    #[serde(default, rename = "proto")]
+    #[serde(skip_serializing_if = "Config::is_empty")]
+    pub network: NetConf,
+
+    #[serde(rename = "tunnels")]
+    pub endpoints: Vec<EndpointConf>,''')
+edit('src/conf/mod.rs', '''        // to be compatible with old version
+        let legacy_err = match serde_json::from_str::<LegacyConf>(s) {
+            Ok(x) => {
+                eprintln!("attention: you are using a legacy config file!");
+                return Ok(x.into());
+            }
+            Err(e) => e,
+        };
+
+        Err(Error::other(format!(
+            "parse as toml: {0}; parse as json: {1}; parse as legacy: {2}",
+            toml_err, json_err, legacy_err
+        )))''', '''        Err(Error::other(format!(
+            "failed to parse config (toml: {0}; json: {1})",
+            toml_err, json_err
+        )))''')
+edit('src/conf/endpoint.rs', '''pub struct EndpointConf {
+    pub listen: String,
+
+    pub remote: String,
+
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_remotes: Vec<String>,
+
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,''', '''pub struct EndpointConf {
+    #[serde(rename = "bind")]
+    pub listen: String,
+
+    #[serde(rename = "target")]
+    pub remote: String,
+
+    #[serde(default, rename = "extra_targets")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_remotes: Vec<String>,
+
+    #[serde(default, rename = "lb_policy")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,''')
+edit('src/conf/endpoint.rs', '''    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listen_transport: Option<String>,
+
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_transport: Option<String>,
+
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Config::is_empty")]
+    pub network: NetConf,''', '''    #[serde(default, rename = "inbound_obfs")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listen_transport: Option<String>,
+
+    #[serde(default, rename = "outbound_obfs")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_transport: Option<String>,
+
+    #[serde(default, rename = "proto")]
+    #[serde(skip_serializing_if = "Config::is_empty")]
+    pub network: NetConf,''')
+edit('src/conf/net.rs', '''    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_tcp: Option<bool>,
+
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_udp: Option<bool>,''', '''    #[serde(default, rename = "disable_tcp")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_tcp: Option<bool>,
+
+    #[serde(default, rename = "enable_udp")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_udp: Option<bool>,''')
+
+# Customize startup messages and log format.
 edit('src/bin.rs', 'fn main() {', '''fn main() {
     if env::args_os().len() == 2 && env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--capabilities")) {
         println!("reuse-port-v1");
         return;
     }''')
+edit('src/bin.rs', 'println!("inited: {}", x.endpoint)', 'println!("[fwd-core] tunnel: {}", x.endpoint)')
+edit('src/bin.rs', 'println!("log: {}", log);', 'println!("[fwd-core] log: {}", log);')
+edit('src/bin.rs', 'println!("dns: {}", dns);', 'println!("[fwd-core] dns: {}", dns);')
+edit('src/bin.rs', '''            out.finish(format_args!(
+                "{}[{}][{}]{}",
+                chrono::Local::now().format("[%Y-%m-%d][%H:%M:%S]"),
+                record.target(),
+                record.level(),
+                message
+            ))''', '''            out.finish(format_args!(
+                "{} [fwd-core] [{}] {}",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                record.level(),
+                message
+            ))''')
 edit('src/conf/net.rs', '    pub ipv6_only: Option<bool>,', '''    pub ipv6_only: Option<bool>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]

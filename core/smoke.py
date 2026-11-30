@@ -64,7 +64,7 @@ def exchange(port, proto='tcp'):
 
 
 def config(port, remote, rest=''):
-    return f'[[endpoints]]\nlisten="127.0.0.1:{port}"\nremote="{remote}"\n{rest}\n'
+    return f'[[tunnels]]\nbind="127.0.0.1:{port}"\ntarget="{remote}"\n{rest}\n'
 
 
 def process(group, root, cmd, port, conf, expect):
@@ -85,8 +85,9 @@ def process(group, root, cmd, port, conf, expect):
 
 
 def main(cmd):
+    agent_ver = (pathlib.Path(__file__).resolve().parent.parent / 'AGENT_VERSION').read_text().strip()
     ver=subprocess.check_output([*cmd,'--version'],text=True).strip()
-    assert re.match(r'^fwd-core 2\.9\.6(?:\s|$)',ver),ver
+    assert ver == f'fwd-core {agent_ver}', ver
     assert subprocess.check_output([*cmd,'--capabilities'],text=True).strip()=='reuse-port-v1'
     print(ver)
     with tempfile.TemporaryDirectory() as td,contextlib.ExitStack() as g:
@@ -96,12 +97,12 @@ def main(cmd):
         aa,bb=tcp_server(g,b'A'),tcp_server(g,b'B')
         p_tcp,p_udp,p_bal,ws1,ws2,tls1,tls2=[get_port() for _ in range(7)]
         assert len({p_tcp,p_udp,p_bal,ws1,ws2,tls1,tls2})==7
-        conf=(config(p_tcp,echo)+config(p_udp,udp,'[endpoints.network]\nno_tcp=true\nuse_udp=true')+
-              config(p_bal,aa,f'extra_remotes=["{bb}"]\nbalance="roundrobin: 1, 1"')+
-              config(ws1,f'127.0.0.1:{ws2}','remote_transport="ws;host=example.test;path=/chat"')+
-              config(ws2,echo,'listen_transport="ws;host=example.test;path=/chat"')+
-              config(tls1,f'127.0.0.1:{tls2}','remote_transport="tls;sni=example.test;insecure"')+
-              config(tls2,echo,'listen_transport="tls;servername=example.test"'))
+        conf=(config(p_tcp,echo)+config(p_udp,udp,'[tunnels.proto]\ndisable_tcp=true\nenable_udp=true')+
+              config(p_bal,aa,f'extra_targets=["{bb}"]\nlb_policy="roundrobin: 1, 1"')+
+              config(ws1,f'127.0.0.1:{ws2}','outbound_obfs="ws;host=example.test;path=/chat"')+
+              config(ws2,echo,'inbound_obfs="ws;host=example.test;path=/chat"')+
+              config(tls1,f'127.0.0.1:{tls2}','outbound_obfs="tls;sni=example.test;insecure"')+
+              config(tls2,echo,'inbound_obfs="tls;servername=example.test"'))
         first=process(g,root,cmd,p_tcp,conf,7)
         assert exchange(p_tcp)==b'hello'
         assert exchange(p_udp,'udp')==b'hello'

@@ -13,9 +13,9 @@ func TestCoreConfig(t *testing.T) {
 		name, protocol string
 		want, not      []string
 	}{
-		{"tcp", "tcp", []string{`listen = "[::]:30001"`, `remote = "example.com:443"`}, []string{"[network]", "use_udp", "no_tcp", "extra_remotes", "balance", "transport"}},
-		{"udp", "udp", []string{"[network]\nno_tcp = true\nuse_udp = true", `listen = "[::]:30001"`}, nil},
-		{"dual", "tcp+udp", []string{"[network]\nuse_udp = true"}, []string{"no_tcp"}},
+		{"tcp", "tcp", []string{`[[tunnels]]`, `bind = "[::]:30001"`, `target = "example.com:443"`}, []string{"[proto]", "enable_udp", "disable_tcp", "extra_targets", "lb_policy", "obfs", "endpoints", "listen_transport"}},
+		{"udp", "udp", []string{"[proto]\ndisable_tcp = true\nenable_udp = true", `bind = "[::]:30001"`}, nil},
+		{"dual", "tcp+udp", []string{"[proto]\nenable_udp = true"}, []string{"disable_tcp"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := proto.Rule{ListenAddr: "::", ListenPort: 30001, Remote: "example.com:443", Protocol: tt.protocol}
@@ -34,14 +34,14 @@ func TestCoreConfig(t *testing.T) {
 	}
 	got := string(coreConfig(proto.Rule{ListenAddr: "127.0.0.1", ListenPort: 443, Protocol: "tcp", Remote: "a:443",
 		ExtraRemotes: []string{"b:443", "[::1]:443"}, Balance: "roundrobin: 4, 2, 1", ListenTransport: "ws;path=\"x\"", RemoteTransport: "tls;sni=x\ny"}))
-	for _, want := range []string{`extra_remotes = ["b:443", "[::1]:443"]`, `balance = "roundrobin: 4, 2, 1"`,
-		`listen_transport = "ws;path=\"x\""`, `remote_transport = "tls;sni=x\u000Ay"`} {
+	for _, want := range []string{`extra_targets = ["b:443", "[::1]:443"]`, `lb_policy = "roundrobin: 4, 2, 1"`,
+		`inbound_obfs = "ws;path=\"x\""`, `outbound_obfs = "tls;sni=x\u000Ay"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}
 	}
-	if strings.Contains(string(coreConfig(proto.Rule{Balance: "roundrobin: 1"})), "balance") {
-		t.Fatal("balance without extra remotes must be omitted")
+	if strings.Contains(string(coreConfig(proto.Rule{Balance: "roundrobin: 1"})), "lb_policy") {
+		t.Fatal("lb_policy without extra targets must be omitted")
 	}
 }
 
@@ -110,8 +110,8 @@ func TestDurableOutbox(t *testing.T) {
 }
 
 func TestParseCoreVersion(t *testing.T) {
-	v, err := parseCoreVersion([]byte("Upstream 2.9.6 [proxy][balance]\n"))
-	if err != nil || v != "2.9.6" {
+	v, err := parseCoreVersion([]byte("fwd-core 3.0.0\n"))
+	if err != nil || v != "3.0.0" {
 		t.Fatalf("version=%q error=%v", v, err)
 	}
 	if _, err := parseCoreVersion([]byte("no version")); err == nil {

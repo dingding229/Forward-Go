@@ -144,7 +144,7 @@ func TestMergedConfigAndPortIsolation(t *testing.T) {
 	r3.ListenPort++
 	spec, ok := mergedSpec([]proto.Rule{r, r2, r3})
 	text := string(spec.config)
-	if !ok || len(spec.members) != 3 || strings.Count(text, "[[endpoints]]") != 3 || strings.Count(text, "[endpoints.network]") != 2 || !strings.Contains(text, "no_tcp = true") || strings.Contains(text, "\n[network]") {
+	if !ok || len(spec.members) != 3 || strings.Count(text, "[[tunnels]]") != 3 || strings.Count(text, "[tunnels.proto]") != 2 || !strings.Contains(text, "disable_tcp = true") || strings.Contains(text, "\n[proto]") {
 		t.Fatal(text)
 	}
 }

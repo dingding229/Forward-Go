@@ -20,7 +20,7 @@ func TestCoreDiagnostic(t *testing.T) {
 		{"permissions", "failed to bind: Permission denied (os error 13)\n", "权限不足：failed to bind: Permission denied (os error 13)"},
 		{"DNS", "error: Name or service not known\n", "DNS 解析失败：error: Name or service not known"},
 		{"useful error before note", "panicked at src/main.rs\nfailed to load certificate\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", "failed to load certificate"},
-		{"generic panic", "thread 'main' panicked at R" + "ealm_core/src/main.rs:0:0:\n", "thread 'main' panicked at fwd-core/src/main.rs:0:0:"},
+		{"generic panic", "thread 'main' panicked at fwdengine_core/src/main.rs:0:0:\n", "thread 'main' panicked at fwd-core/src/main.rs:0:0:"},
 		{"no identifying error", "inited: 127.0.0.1:30050\nnote: set RUST_BACKTRACE=1 to display a backtrace\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

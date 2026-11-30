@@ -39,7 +39,7 @@ func mergedSpec(rules []proto.Rule) (coreSpec, bool) {
 		p.listeners += listenerCount(r)
 		writeEndpoint(&b, r)
 		if r.Protocol != "tcp" {
-			fmt.Fprintf(&b, "[endpoints.network]\nno_tcp = %t\nuse_udp = true\n", r.Protocol == "udp")
+			fmt.Fprintf(&b, "[tunnels.proto]\ndisable_tcp = %t\nenable_udp = true\n", r.Protocol == "udp")
 		}
 		b.WriteByte('\n')
 	}
