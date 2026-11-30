@@ -12,13 +12,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: minisign
 
       - name: 离线验签 v2.4.3 Release 全部附件
         env:
@@ -33,15 +34,76 @@ jobs:
 
           (cd /tmp/t29-release && sha256sum -c checksums.txt)
 
-          SIG_COUNT=0
-          for sig in /tmp/t29-release/*.sig; do
-            target="${sig%.sig}"
-            echo "Verifying $(basename "$target") with release/signing.pub"
-            minisign -Vm "$target" -p release/signing.pub
-            SIG_COUNT=$((SIG_COUNT + 1))
-          done
-          echo "Verified signatures: $SIG_COUNT"
-          test "$SIG_COUNT" -eq 7
+          cat <<'EOF' > backend/cmd/t29verify_tmp.go
+          package main
+
+          import (
+            "fmt"
+            "os"
+            "path/filepath"
+            "strings"
+
+            "forward-go/internal/panelupdate"
+            "forward-go/internal/seal"
+          )
+
+          func main() {
+            pubRaw, err := os.ReadFile("../release/signing.pub")
+            must(err)
+            var lines []string
+            for _, l := range strings.Split(string(pubRaw), "\n") {
+              l = strings.TrimSpace(l)
+              if l == "" || strings.HasPrefix(l, "#") {
+                continue
+              }
+              lines = append(lines, l)
+            }
+            keys, err := seal.ParseKeys(strings.Join(lines, "\n"))
+            must(err)
+            dir := "/tmp/t29-release"
+            ver := "2.4.3"
+
+            for _, tool := range []string{"fwd-agent", "fwd-core"} {
+              for _, arch := range []string{"amd64", "arm64"} {
+                name := fmt.Sprintf("%s-linux-%s", tool, arch)
+                raw, err := os.ReadFile(filepath.Join(dir, name))
+                must(err)
+                sigRaw, err := os.ReadFile(filepath.Join(dir, name+".sig"))
+                must(err)
+                rel, sig, err := seal.Envelope(string(sigRaw))
+                must(err)
+                if rel != ver {
+                  panic(fmt.Sprintf("%s sig release=%s want %s", name, rel, ver))
+                }
+                must(seal.Verify(keys, raw, sig, tool, arch, ver))
+                fmt.Printf("OK seal.Verify %s (%s)\n", name, rel)
+              }
+            }
+
+            manifestRaw, err := os.ReadFile(filepath.Join(dir, "forward-go-release.json"))
+            must(err)
+            manifestSig, err := os.ReadFile(filepath.Join(dir, "forward-go-release.json.sig"))
+            must(err)
+            for _, arch := range []string{"amd64", "arm64"} {
+              asset, err := panelupdate.VerifyManifest(keys, manifestRaw, manifestSig, ver, arch)
+              must(err)
+              pkgName := fmt.Sprintf("forward-go-panel-linux-%s.tar.gz", arch)
+              pkgRaw, err := os.ReadFile(filepath.Join(dir, pkgName))
+              must(err)
+              must(panelupdate.VerifyArchive(pkgRaw, asset))
+              must(panelupdate.VerifyPackageSignature(keys, pkgRaw, ver, arch, asset))
+              fmt.Printf("OK panelupdate manifest+archive+sig %s\n", pkgName)
+            }
+          }
+
+          func must(err error) {
+            if err != nil {
+              panic(err)
+            }
+          }
+          EOF
+          (cd backend && go run ./cmd/t29verify_tmp.go)
+          rm -f backend/cmd/t29verify_tmp.go
 
       - name: 安装 Playwright 与 Chromium
         run: |
@@ -111,7 +173,7 @@ jobs:
             if (restart.current !== "2.4.3") throw new Error("Post-restart version != 2.4.3: " + restart.current);
             if (restart.running_from !== "data") throw new Error("Post-restart running_from != data: " + restart.running_from);
             const combined = {
-              offlineVerify: { assetCount: 17, checksumsOk: true, minisignVerifiedCount: 7 },
+              offlineVerify: { assetCount: 17, checksumsOk: true, ed25519Verified: ["fwd-agent-amd64", "fwd-agent-arm64", "fwd-core-amd64", "fwd-core-arm64", "forward-go-release.json", "forward-go-panel-amd64", "forward-go-panel-arm64"] },
               uiUpgrade: ui,
               preUpgradeBackups: backups,
               afterRestart: {
