@@ -174,7 +174,7 @@ jobs:
           echo "SETUP_KEY_LEN=${#SETUP_KEY}"
           test -n "$SETUP_KEY"
 
-          curl -sf -X POST http://127.0.0.1:18888/api/auth/setup \
+          curl -sf -X POST http://127.0.0.1:18888/api/auth/register \
             -H 'Content-Type: application/json' \
             -d "{\"username\":\"acceptance\",\"password\":\"AcceptancePass123!\",\"setup_key\":\"$SETUP_KEY\"}" >/dev/null
 
