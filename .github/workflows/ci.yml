@@ -83,6 +83,10 @@ jobs:
             must(err)
             csCount := 0
             for _, line := range strings.Split(strings.TrimSpace(string(csRaw)), "\n") {
+              line = strings.TrimSpace(line)
+              if line == "" || strings.HasPrefix(line, "#") {
+                continue
+              }
               fields := strings.Fields(line)
               if len(fields) != 3 {
                 panic(fmt.Sprintf("unexpected checksums.txt line: %q", line))
