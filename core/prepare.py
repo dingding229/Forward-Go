@@ -60,10 +60,33 @@ edit('Cargo.toml', 'panic = "unwind"', 'panic = "abort"')
 edit('src/lib.rs', 'pub const VERSION: &str = env!("CARGO_PKG_VERSION");', f'pub const VERSION: &str = "{agent_version}";')
 edit('src/lib.rs', 'pub const ENV_CONFIG: &str = "FWDENGINE_CONF";', 'pub const ENV_CONFIG: &str = "FWD_CORE_CONF";')
 
-# Replace CLI identity, version output, usage, and drop upstream convert subcommand.
+# Replace CLI flags & handler with Forward-Go's minimal interface (-c, -v, -h).
+Path('src/cmd/flag.rs').write_text('''use clap::{Arg, ArgAction, Command};
+
+pub fn add_all(app: Command) -> Command {
+    app.args([
+        Arg::new("help")
+            .short('h')
+            .long("help")
+            .help("Show help information")
+            .action(ArgAction::SetTrue),
+        Arg::new("version")
+            .short('v')
+            .long("version")
+            .help("Show version information")
+            .action(ArgAction::SetTrue),
+        Arg::new("config")
+            .short('c')
+            .long("config")
+            .help("Path to Forward-Go tunnel configuration file")
+            .value_name("FILE"),
+    ])
+}
+''')
+
 edit('src/cmd/mod.rs', '    let ver = format!("{} {}", VERSION, FEATURES);', '    let ver = VERSION;')
 edit('src/cmd/mod.rs', 'Command::new("fwdengine").about("A high efficiency relay tool")', 'Command::new("fwd-core").about("Forward-Go relay engine")')
-edit('src/cmd/mod.rs', 'fwdengine [FLAGS] [OPTIONS]', 'fwd-core -c <CONFIG>')
+edit('src/cmd/mod.rs', 'fwdengine [FLAGS] [OPTIONS]', 'fwd-core -c <FILE>')
 edit('src/cmd/mod.rs', '    let app = sub::add_all(app);\n', '')
 edit('src/cmd/mod.rs', '''    #[allow(clippy::single_match)]
     match matches.subcommand() {
@@ -73,14 +96,33 @@ edit('src/cmd/mod.rs', '''    #[allow(clippy::single_match)]
         }
         _ => {}
     };''', '')
-edit('src/cmd/mod.rs', '"fwdengine is running in the background"', '"fwd-core is running in the background"')
-edit('src/cmd/mod.rs', 'println!("fd: soft={}, hard={}", soft, hard);', 'println!("[fwd-core] nofile soft={} hard={}", soft, hard);')
-edit('src/cmd/flag.rs', 'Arg::new("listen_transport")', 'Arg::new("inbound_obfs")')
-edit('src/cmd/flag.rs', '.long("listen-transport")', '.long("inbound-obfs")')
-edit('src/cmd/flag.rs', 'Arg::new("remote_transport")', 'Arg::new("outbound_obfs")')
-edit('src/cmd/flag.rs', '.long("remote-transport")', '.long("outbound-obfs")')
-edit('src/conf/endpoint.rs', 'matches.get_one("listen_transport")', 'matches.get_one("inbound_obfs")')
-edit('src/conf/endpoint.rs', 'matches.get_one("remote_transport")', 'matches.get_one("outbound_obfs")')
+mod_rs = Path('src/cmd/mod.rs').read_text()
+hm_idx = mod_rs.index('fn handle_matches(matches: ArgMatches) -> CmdInput {')
+Path('src/cmd/mod.rs').write_text(mod_rs[:hm_idx] + '''fn handle_matches(matches: ArgMatches) -> CmdInput {
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        let _ = fwdengine_syscall::bump_nofile_limit();
+    }
+    if let Some(config) = matches.get_one::<String>("config").cloned() {
+        return CmdInput::Config(config, CmdOverride::default());
+    }
+    CmdInput::None
+}
+''')
+
+# Replace upstream Endpoint/BindOpts/ConnectOpts Display with Forward-Go's own format.
+ep_rs = Path('fwdengine_core/src/endpoint.rs').read_text()
+disp_idx = ep_rs.index('impl Display for Endpoint {')
+Path('fwdengine_core/src/endpoint.rs').write_text(ep_rs[:disp_idx] + '''impl Display for Endpoint {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "bind={} target={}", self.laddr, self.raddr)?;
+        if !self.extra_raddrs.is_empty() {
+            write!(f, " extra={}", self.extra_raddrs.len())?;
+        }
+        Ok(())
+    }
+}
+''')
 
 # Customize config schema to Forward-Go's own TOML fields and drop legacy fallback.
 edit('src/conf/mod.rs', '''    #[serde(default)]
@@ -175,9 +217,9 @@ edit('src/bin.rs', 'fn main() {', '''fn main() {
         println!("reuse-port-v1");
         return;
     }''')
-edit('src/bin.rs', 'println!("inited: {}", x.endpoint)', 'println!("[fwd-core] tunnel: {}", x.endpoint)')
-edit('src/bin.rs', 'println!("log: {}", log);', 'println!("[fwd-core] log: {}", log);')
-edit('src/bin.rs', 'println!("dns: {}", dns);', 'println!("[fwd-core] dns: {}", dns);')
+edit('src/bin.rs', 'println!("inited: {}", x.endpoint)', 'println!("[fwd-core] active {} (tcp={}, udp={})", x.endpoint, !x.no_tcp, x.use_udp)')
+edit('src/bin.rs', '    println!("log: {}", log);\n', '')
+edit('src/bin.rs', '    println!("dns: {}", dns);\n', '')
 edit('src/bin.rs', '''            out.finish(format_args!(
                 "{}[{}][{}]{}",
                 chrono::Local::now().format("[%Y-%m-%d][%H:%M:%S]"),
@@ -202,7 +244,6 @@ for method in ('rst', 'take'):
     edit('src/conf/net.rs', f'{method}!(self, ipv6_only, other);', f'{method}!(self, ipv6_only, other);\n        {method}!(self, reuse_port, other);')
 edit('src/conf/net.rs', '        Self {\n            no_tcp,\n            use_udp,', '        Self {\n            reuse_port: None,\n            no_tcp,\n            use_udp,')
 edit('fwdengine_core/src/endpoint.rs', 'pub struct BindOpts {', 'pub struct BindOpts {\n    pub reuse_port: bool,')
-edit('fwdengine_core/src/endpoint.rs', '            bind_interface,\n        } = self;', '            bind_interface,\n            ..\n        } = self;')
 for kind in ('tcp','udp'):
     f = f'fwdengine_core/src/{kind}/socket.rs'
     edit(f, '        ipv6_only,', '        ipv6_only,\n        reuse_port,')

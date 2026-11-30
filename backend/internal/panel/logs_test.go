@@ -110,6 +110,9 @@ func TestConnectionLogsAndRetention(t *testing.T) {
 		t.Fatal(w.Body.String(), err)
 	}
 	request(t, h, "GET", "/api/logs/connections?cursor=bad", token, "", 400)
+	request(t, h, "GET", "/api/logs/connections?from=bad", token, "", 400)
+	request(t, h, "GET", "/api/logs/connections?to=bad", token, "", 400)
+	request(t, h, "GET", "/api/logs/connections?from=2000&to=1000", token, "", 400)
 	w = request(t, h, "GET", "/api/logs/connections/top-ips?rule_id=1&range=24h", token, "", 200)
 	if !strings.Contains(w.Body.String(), `"ip":"192.0.2.1"`) {
 		t.Fatal(w.Body.String())

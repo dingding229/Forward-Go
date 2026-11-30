@@ -39,7 +39,7 @@ else
     cargo +nightly-2026-11-25 zigbuild --locked --release --target "$target" --no-default-features --features default-ring
 fi
 install -m 0755 "$CARGO_TARGET_DIR/$target/release/fwd-core" "$out/fwd-core"
-if strings "$out/fwd-core" | grep -iE 'rea[l]m|zhboner|kaminari|high efficiency relay|legacy config|listen_transport|remote_transport|extra_remotes'; then
+if strings "$out/fwd-core" | grep -iE 'rea[l]m|zhboner|kaminari|high efficiency relay|legacy config|listen_transport|remote_transport|extra_remotes|ipv6-only=|accept-mptcp=|send-proxy=|associate-timeout=|force enable tcp fast open|override default tcp keepalive|send through ip or address'; then
     echo 'upstream identifier leaked into executable' >&2
     exit 1
 fi
