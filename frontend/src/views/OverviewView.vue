@@ -96,38 +96,38 @@ const topColumns: DataTableColumns<TopRuleItem> = [
   {
     title: '#',
     key: 'rank',
-    width: 44,
+    width: 38,
     render: (_row, index) => h('span', { class: 'mono' }, index + 1),
   },
   {
     title: '规则名称',
     key: 'rule_name',
-    minWidth: 130,
+    minWidth: 120,
     ellipsis: { tooltip: true },
   },
   {
     title: '所属节点',
     key: 'node_name',
-    minWidth: 105,
+    minWidth: 90,
     ellipsis: { tooltip: true },
   },
   {
     title: '上行',
     key: 'up',
-    width: 100,
-    render: (row) => h('span', { class: 'mono' }, formatBytes(row.up)),
+    width: 84,
+    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, formatBytes(row.up)),
   },
   {
     title: '下行',
     key: 'down',
-    width: 100,
-    render: (row) => h('span', { class: 'mono' }, formatBytes(row.down)),
+    width: 84,
+    render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, formatBytes(row.down)),
   },
   {
     title: '合计',
     key: 'total',
-    width: 105,
-    render: (row) => h('span', { class: 'mono', style: 'font-weight: 600' }, formatBytes(row.up + row.down)),
+    width: 86,
+    render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; white-space: nowrap; font-size: 12px' }, formatBytes(row.up + row.down)),
   },
 ]
 </script>
@@ -242,7 +242,7 @@ const topColumns: DataTableColumns<TopRuleItem> = [
           :data="topRules"
           :loading="chartLoading"
           :row-key="(row: TopRuleItem) => row.rule_id"
-          :scroll-x="580"
+          :scroll-x="502"
           size="small"
         />
       </n-card>
@@ -293,7 +293,11 @@ const topColumns: DataTableColumns<TopRuleItem> = [
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
+}
+
+.kpi-row > div:first-child {
+  min-width: 0;
 }
 
 .kpi-label {
@@ -317,9 +321,12 @@ const topColumns: DataTableColumns<TopRuleItem> = [
 }
 
 .kpi-sub {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--fg-text-2);
   margin-top: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kpi-icon {

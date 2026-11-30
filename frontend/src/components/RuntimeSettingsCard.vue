@@ -86,7 +86,6 @@ async function saveRetention() {
 
 <template>
   <n-card v-if="kind === 'panel'" size="small" class="fg-card paired-card runtime-card" title="面板设置" data-testid="panel-settings">
-    <p class="hint intro">首次启动时可在 <code>docker-compose.yml</code> 预设，之后以这里的设置为准。</p>
     <n-alert v-if="panelError" type="error" class="form-alert" role="alert">
       {{ panelError }}
       <n-button v-if="!panel" size="tiny" text @click="loadPanel">重试</n-button>
@@ -95,7 +94,7 @@ async function saveRetention() {
       <label class="setting-field">
         <span>面板地址</span>
         <n-input v-model:value="panel.panel_url" :disabled="savingPanel" aria-label="面板地址" placeholder="https://panel.example.com" />
-        <small class="hint">节点要切换到新地址时，请用新安装命令重新安装。原地址可用时仍可一键更新。</small>
+        <small class="hint">修改后节点需重新执行安装命令以切换地址。</small>
       </label>
       <div class="detected" data-testid="detected-proxies">
         <span>已自动识别的代理：</span>
@@ -107,7 +106,7 @@ async function saveRetention() {
       <label class="setting-field">
         <span>额外可信代理（可选）</span>
         <n-input v-model:value="panel.trusted_proxies" :disabled="savingPanel" aria-label="额外可信代理（可选）" placeholder="例如 192.0.2.10,2001:db8::/64" />
-        <small class="hint">仅在代理不在本机时填写可信 IP 或网段，多个地址用逗号分隔。填错可能允许伪造来源 IP。</small>
+        <small class="hint">多个 IP 或网段用逗号分隔，填错可能导致来源 IP 被伪造。</small>
       </label>
       <div class="card-actions">
         <n-button type="primary" attr-type="submit" :loading="savingPanel">保存面板设置</n-button>
@@ -116,7 +115,6 @@ async function saveRetention() {
     <n-skeleton v-else-if="!panelError" text :repeat="2" />
   </n-card>
   <n-card v-else size="small" class="fg-card paired-card runtime-card" title="日志保留" data-testid="retention-settings">
-    <p class="hint intro">首次启动时可在 <code>docker-compose.yml</code> 预设，之后以这里的设置为准。</p>
     <n-alert v-if="retentionError" type="error" class="form-alert" role="alert">
       {{ retentionError }}
       <n-button v-if="!retention" size="tiny" text @click="loadRetention">重试</n-button>
@@ -128,7 +126,6 @@ async function saveRetention() {
           <template #suffix>天</template>
         </n-input-number>
       </label>
-      <p class="hint cleanup-note">保存后查询立即按新范围显示，超期记录在下次清理时删除。</p>
       <div class="card-actions">
         <n-button type="primary" attr-type="submit" :loading="savingRetention">保存日志保留</n-button>
       </div>

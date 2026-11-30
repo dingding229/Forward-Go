@@ -118,11 +118,11 @@ async function handleSubmit() {
       </div>
 
       <n-alert type="warning" :bordered="false" style="margin-bottom: 14px">
-        重置成功后，所有历史登录会话（JWT）将立即失效，需重新登录。
+        重置成功后，所有已登录设备需重新登录。
       </n-alert>
 
       <n-alert v-if="codeSent" type="info" :bordered="false" style="margin-bottom: 14px">
-        请查看面板容器日志。60 秒内不会重复生成重置码；生成的码 15 分钟内有效，仅可用一次。
+        请查看面板容器日志获取重置码（15 分钟内单次有效）。
       </n-alert>
 
       <n-alert v-if="errorText" type="error" :bordered="false" style="margin-bottom: 14px">

@@ -33,6 +33,12 @@ const formModalOpen = ref(false)
 const installModalOpen = ref(false)
 const upgradeModalOpen = ref(false)
 const ruleTableRef = ref<InstanceType<typeof RuleTable> | null>(null)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+const descColumns = computed(() => (viewportWidth.value < 640 ? 1 : viewportWidth.value < 1024 ? 2 : 3))
+
+function handleResize() {
+  viewportWidth.value = window.innerWidth
+}
 
 let timer: number | null = null
 
@@ -95,6 +101,7 @@ watch(nodeId, () => {
 })
 
 onMounted(async () => {
+  window.addEventListener('resize', handleResize)
   systemApi.info().then((info) => (sysInfo.value = info)).catch(() => {})
   await loadAll()
   loadTraffic()
@@ -102,6 +109,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
   if (timer !== null) clearTimeout(timer)
 })
 
@@ -216,7 +224,7 @@ const memText = computed(() => {
 
   <n-spin :show="loading && !node">
     <n-card v-if="node" size="small" class="fg-card" title="节点信息" style="margin-bottom: 16px">
-      <n-descriptions label-placement="left" :column="3" bordered size="small" class="node-desc">
+      <n-descriptions label-placement="left" :column="descColumns" bordered size="small" class="node-desc">
         <n-descriptions-item label="IP 地址">
           <NodeIpCell :node="node" />
         </n-descriptions-item>
@@ -257,9 +265,9 @@ const memText = computed(() => {
         <n-descriptions-item label="累计流量">
           <span class="mono">↑ {{ formatBytes(node.traffic_up) }} / ↓ {{ formatBytes(node.traffic_down) }}</span>
         </n-descriptions-item>
-        <n-descriptions-item label="节点 Token" :span="2">
+        <n-descriptions-item label="节点 Token" :span="descColumns > 1 ? 2 : 1">
           <n-space align="center" :size="6">
-            <span class="mono" style="font-size: 12px">
+            <span class="mono" style="font-size: 12px; word-break: break-all">
               {{ showToken ? (node.token || '-') : '••••••••••••••••••••••••' }}
             </span>
             <n-button size="tiny" quaternary @click="showToken = !showToken">
@@ -270,7 +278,7 @@ const memText = computed(() => {
             </n-button>
           </n-space>
         </n-descriptions-item>
-        <n-descriptions-item v-if="node.remark" label="备注" :span="3">
+        <n-descriptions-item v-if="node.remark" label="备注" :span="descColumns">
           {{ node.remark }}
         </n-descriptions-item>
       </n-descriptions>
@@ -324,10 +332,7 @@ const memText = computed(() => {
 </template>
 
 <style scoped>
-@media (max-width: 780px) {
-  .node-desc :deep(.n-descriptions-table-row) {
-    display: flex;
-    flex-direction: column;
-  }
+.node-desc :deep(.n-descriptions-table-header) {
+  white-space: nowrap;
 }
 </style>

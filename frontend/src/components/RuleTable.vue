@@ -143,12 +143,22 @@ function geoText(geo?: IpGeo) {
 }
 
 const columns = computed<DataTableColumns<RuleItem>>(() => {
-  const remoteWidth = viewportWidth.value >= 1600 ? 220 : 120
+  const vw = viewportWidth.value
+  const compact = vw < 1400
+  const nameMinWidth = compact ? 184 : 232
+  const nodeWidth = compact ? 118 : 152
+  const listenWidth = compact ? 106 : 114
+  const remoteWidth = vw >= 1600 ? 220 : compact ? 120 : 140
+  const protoWidth = compact ? 64 : 76
+  const statusWidth = compact ? 60 : 64
+  const trafficWidth = compact ? 84 : 98
+  const enabledWidth = compact ? 48 : 50
+  const actionWidth = compact ? 136 : 142
   const cols: DataTableColumns<RuleItem> = [
     {
       title: '名称',
       key: 'name',
-      minWidth: 232,
+      minWidth: nameMinWidth,
       render(row) {
         return h('div', { style: 'display:flex;align-items:center;gap:5px;min-width:0' }, [
           h(
@@ -186,7 +196,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     cols.push({
       title: '节点',
       key: 'node_id',
-      width: 152,
+      width: nodeWidth,
       render(row) {
         const name = nodeNameMap.value.get(row.node_id) || `#${row.node_id}`
         return h(
@@ -216,7 +226,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '监听',
       key: 'listen',
-      width: 114,
+      width: listenWidth,
       render(row) {
         const addr = `${row.listen_addr || '0.0.0.0'}:${row.listen_port}`
         return h(
@@ -320,7 +330,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '协议',
       key: 'protocol',
-      width: 76,
+      width: protoWidth,
       render(row) {
         return h(NTag, { size: 'small', bordered: false, style: 'white-space: nowrap' }, () => row.protocol.toUpperCase())
       },
@@ -328,7 +338,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '状态',
       key: 'status',
-      width: 64,
+      width: statusWidth,
       render(row) {
         const meta = statusMeta[row.status] || { type: 'default', label: row.status }
         const tag = h(NTag, { size: 'small', type: meta.type, bordered: false, style: 'white-space: nowrap' }, () => meta.label)
@@ -348,19 +358,19 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '上行',
       key: 'traffic_up',
-      width: 98,
-      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12.5px' }, formatBytes(row.traffic_up)),
+      width: trafficWidth,
+      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, formatBytes(row.traffic_up)),
     },
     {
       title: '下行',
       key: 'traffic_down',
-      width: 98,
-      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12.5px' }, formatBytes(row.traffic_down)),
+      width: trafficWidth,
+      render: (row) => h('span', { class: 'mono', style: 'white-space: nowrap; font-size: 12px' }, formatBytes(row.traffic_down)),
     },
     {
       title: '启用',
       key: 'enabled',
-      width: 50,
+      width: enabledWidth,
       render(row) {
         return h(NSwitch, {
           size: 'small',
@@ -373,7 +383,7 @@ const columns = computed<DataTableColumns<RuleItem>>(() => {
     {
       title: '操作',
       key: 'actions',
-      width: 142,
+      width: actionWidth,
       fixed: 'right',
       render(row) {
         return h(NSpace, { size: 2, wrap: false }, () => [

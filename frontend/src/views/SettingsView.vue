@@ -260,7 +260,7 @@ function confirmImport() {
     <div class="settings-span"><AutoBackupCard /></div>
 
     <n-card size="small" class="fg-card paired-card" title="导出配置备份" data-testid="export-settings">
-      <p class="card-tip">备份包含节点令牌，请妥善保管；不含管理员账号和登录凭证。</p>
+      <p class="card-tip">备份包含节点令牌，请妥善保管。</p>
       <form class="fill-form" @submit.prevent="handleExport">
         <label class="field-block">
           <span class="field-label">管理员密码</span>

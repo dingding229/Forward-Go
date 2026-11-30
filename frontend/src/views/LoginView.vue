@@ -97,8 +97,6 @@ async function handleSubmit() {
           登录面板
         </n-button>
       </n-form>
-
-      <div class="auth-foot">连续失败 5 次同 IP 锁定 10 分钟 · JWT 有效期 7 天</div>
     </n-card>
   </div>
 </template>

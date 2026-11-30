@@ -309,24 +309,18 @@ async function handleSubmit() {
         </n-form-item>
 
         <n-collapse style="margin-bottom: 16px">
-          <n-collapse-item title="高级选项（传输层 Transport）" name="advanced">
-            <n-form-item label="监听传输层 (listen_transport)">
-              <div style="width: 100%">
-                <n-input
-                  v-model:value="form.listen_transport"
-                  placeholder="留空不启用，如 ws;host=example.com;path=/chat"
-                />
-                <div class="field-tip">原样写入转发内核配置，用于入站解包（WS / TLS 等）。</div>
-              </div>
+          <n-collapse-item title="高级选项（传输层）" name="advanced">
+            <n-form-item label="监听传输层">
+              <n-input
+                v-model:value="form.listen_transport"
+                placeholder="留空不启用，如 ws;host=example.com;path=/chat"
+              />
             </n-form-item>
-            <n-form-item label="目标传输层 (remote_transport)" style="margin-bottom: 0">
-              <div style="width: 100%">
-                <n-input
-                  v-model:value="form.remote_transport"
-                  placeholder="留空不启用，如 tls;sni=example.com"
-                />
-                <div class="field-tip">原样写入转发内核配置，用于出站封装（WS / TLS 等）。</div>
-              </div>
+            <n-form-item label="目标传输层" style="margin-bottom: 0">
+              <n-input
+                v-model:value="form.remote_transport"
+                placeholder="留空不启用，如 tls;sni=example.com"
+              />
             </n-form-item>
           </n-collapse-item>
         </n-collapse>
@@ -334,15 +328,15 @@ async function handleSubmit() {
         <div class="switch-card">
           <div>
             <div class="switch-title">目标健康检查</div>
-            <div class="switch-desc">默认开启。每 30 秒探测目标 TCP 连通性与延迟（UDP 规则探测同端口 TCP，仅供参考）。</div>
+            <div class="switch-desc">定期探测目标连通性与延迟。</div>
           </div>
           <n-switch v-model:value="form.health_check" />
         </div>
 
         <div v-if="form.extra_remotes.length > 0" class="switch-card">
           <div>
-            <div class="switch-title">故障转移（Failover）</div>
-            <div class="switch-desc">连续 3 次失败自动摘除异常目标，连续 2 次成功自动恢复；全部目标失败时保持原配置不动。</div>
+            <div class="switch-title">故障转移</div>
+            <div class="switch-desc">目标异常时自动摘除，恢复后自动重新加入。</div>
           </div>
           <n-switch v-model:value="form.failover" :disabled="!form.health_check" />
         </div>
@@ -350,7 +344,7 @@ async function handleSubmit() {
         <div class="switch-card">
           <div>
             <div class="switch-title">记录连接日志</div>
-            <div class="switch-desc">默认开启。记录每个新连接的来源 IP，可在「日志 → 连接日志」查看来源 IP 排行；流量较大时单节点每秒最多上报 200 条。</div>
+            <div class="switch-desc">记录新连接来源 IP，可在连接日志中查看。</div>
           </div>
           <n-switch v-model:value="form.conn_log" />
         </div>

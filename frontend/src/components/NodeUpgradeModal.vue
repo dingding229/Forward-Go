@@ -121,7 +121,7 @@ async function handleConfirm() {
           </div>
         </div>
       </div>
-      <div v-else-if="!loading" class="cl-empty">暂无此版本范围的更新日志。更新会校验文件 SHA-256，候选程序启动异常时可回滚。</div>
+      <div v-else-if="!loading" class="cl-empty">暂无此版本范围的更新日志。</div>
     </n-spin>
 
     <div class="cl-foot">
