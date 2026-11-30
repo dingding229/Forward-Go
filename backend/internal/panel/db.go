@@ -58,6 +58,13 @@ CREATE TABLE IF NOT EXISTS conn_logs (
 CREATE INDEX IF NOT EXISTS conn_ts ON conn_logs(ts DESC,id DESC);
 CREATE INDEX IF NOT EXISTS conn_rule_ts ON conn_logs(rule_id,ts DESC,id DESC);
 CREATE INDEX IF NOT EXISTS conn_ip_ts ON conn_logs(src_ip,ts DESC);
+CREATE INDEX IF NOT EXISTS conn_ip_ts_id ON conn_logs(src_ip,ts DESC,id DESC);
+CREATE TABLE IF NOT EXISTS conn_ip_hourly (
+ hour_ts INTEGER NOT NULL, rule_id INTEGER NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
+ src_ip TEXT NOT NULL, cnt INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+ PRIMARY KEY(hour_ts,rule_id,src_ip)
+);
+CREATE INDEX IF NOT EXISTS conn_ip_hourly_rule ON conn_ip_hourly(rule_id,hour_ts);
 CREATE TABLE IF NOT EXISTS target_health (
  rule_id INTEGER NOT NULL REFERENCES rules(id) ON DELETE CASCADE, target TEXT NOT NULL,
  ok INTEGER NOT NULL, latency_ms INTEGER NOT NULL, checked_at INTEGER NOT NULL, err TEXT NOT NULL, excluded INTEGER NOT NULL,
@@ -364,6 +371,18 @@ func migrate(db *sql.DB) error {
 	}
 	if inserted != 0 {
 		if _, err = tx.Exec(`UPDATE rules SET conn_log=1 WHERE conn_log=0`); err != nil {
+			return err
+		}
+	}
+	hourlyMarker, err := tx.Exec(`INSERT INTO settings(key,value) VALUES('conn_ip_hourly_v1','1') ON CONFLICT(key) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	if n, err := hourlyMarker.RowsAffected(); err != nil {
+		return err
+	} else if n != 0 {
+		if _, err = tx.Exec(`INSERT OR IGNORE INTO conn_ip_hourly(hour_ts,rule_id,src_ip,cnt,last_seen)
+			SELECT (ts/3600)*3600,rule_id,src_ip,COUNT(*),MAX(ts) FROM conn_logs GROUP BY (ts/3600)*3600,rule_id,src_ip`); err != nil {
 			return err
 		}
 	}

@@ -105,9 +105,11 @@ func TestConnectionLogsAndRetention(t *testing.T) {
 		}
 	}
 	w := request(t, h, "GET", "/api/logs/connections?node_id=1&size=1&ip=192.0.2.1", token, "", 200)
-	if !strings.Contains(w.Body.String(), `"total":1`) {
-		t.Fatal(w.Body.String())
+	var cp connPage
+	if err := json.Unmarshal(w.Body.Bytes(), &cp); err != nil || len(cp.Items) != 1 || cp.HasMore || cp.Items[0].SrcIP != "192.0.2.1" {
+		t.Fatal(w.Body.String(), err)
 	}
+	request(t, h, "GET", "/api/logs/connections?cursor=bad", token, "", 400)
 	w = request(t, h, "GET", "/api/logs/connections/top-ips?rule_id=1&range=24h", token, "", 200)
 	if !strings.Contains(w.Body.String(), `"ip":"192.0.2.1"`) {
 		t.Fatal(w.Body.String())

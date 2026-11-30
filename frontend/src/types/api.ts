@@ -275,6 +275,7 @@ export interface NodeLogsResponse {
 }
 
 export interface ConnLogItem {
+  id: number
   ts: number
   rule_id: number
   rule_name: string
@@ -286,8 +287,9 @@ export interface ConnLogItem {
 }
 
 export interface ConnLogsResponse {
-  total: number
   items: ConnLogItem[]
+  next_cursor?: string
+  has_more: boolean
 }
 
 export interface TopIpItem {

@@ -68,13 +68,18 @@ const connFilter = reactive({
   ruleId: 0,
   ip: '',
   range: '24h' as '24h' | '7d',
-  page: 1,
   size: 100,
 })
 const connLoading = ref(false)
+const topIpsLoading = ref(false)
 const connItems = ref<ConnLogItem[]>([])
-const connTotal = ref(0)
+const connCursorStack = ref<string[]>([''])
+const connPageIndex = ref(0)
+const connNextCursor = ref('')
+const connHasMore = ref(false)
 const topIps = ref<TopIpItem[]>([])
+let connAbort: AbortController | null = null
+let topIpsAbort: AbortController | null = null
 
 const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth < 768 : false)
 
@@ -280,35 +285,90 @@ async function loadNodeLogs() {
   }
 }
 
-async function loadConnections() {
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError'
+}
+
+async function loadConnectionDetails(cursor = '') {
+  connAbort?.abort()
+  const controller = new AbortController()
+  connAbort = controller
   connLoading.value = true
   try {
-    const [detail, tops] = await Promise.all([
-      logsApi.connections({
+    const detail = await logsApi.connections(
+      {
         node_id: connFilter.nodeId || undefined,
         rule_id: connFilter.ruleId || undefined,
         ip: connFilter.ip.trim() || undefined,
         from: rangeToFrom(connFilter.range),
-        page: connFilter.page,
+        cursor: cursor || undefined,
         size: connFilter.size,
-      }),
-      logsApi.topIps({
+      },
+      controller.signal,
+    )
+    if (controller.signal.aborted) return
+    connItems.value = detail.items || []
+    connHasMore.value = Boolean(detail.has_more)
+    connNextCursor.value = detail.next_cursor || ''
+  } catch (err) {
+    if (!isAbortError(err)) {
+      message.error(err instanceof Error ? err.message : '加载连接日志失败')
+    }
+  } finally {
+    if (connAbort === controller) connLoading.value = false
+  }
+}
+
+async function loadTopIps() {
+  topIpsAbort?.abort()
+  const controller = new AbortController()
+  topIpsAbort = controller
+  topIpsLoading.value = true
+  try {
+    const tops = await logsApi.topIps(
+      {
         node_id: connFilter.nodeId || undefined,
         ip: connFilter.ip.trim() || undefined,
         rule_id: connFilter.ruleId || undefined,
         range: connFilter.range,
         limit: 20,
-      }),
-    ])
-    connItems.value = detail.items || []
-    connTotal.value = detail.total || 0
+      },
+      controller.signal,
+    )
+    if (controller.signal.aborted) return
     topIps.value = tops || []
     mobileTopExpanded.value = false
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '加载连接日志失败')
+    if (!isAbortError(err)) {
+      message.error(err instanceof Error ? err.message : '加载来源 IP 聚合失败')
+    }
   } finally {
-    connLoading.value = false
+    if (topIpsAbort === controller) topIpsLoading.value = false
   }
+}
+
+function loadConnections() {
+  connCursorStack.value = ['']
+  connPageIndex.value = 0
+  connNextCursor.value = ''
+  connHasMore.value = false
+  void loadConnectionDetails('')
+  void loadTopIps()
+}
+
+function prevConnPage() {
+  if (connPageIndex.value <= 0) return
+  connPageIndex.value--
+  const cursor = connCursorStack.value[connPageIndex.value] || ''
+  void loadConnectionDetails(cursor)
+}
+
+function nextConnPage() {
+  if (!connHasMore.value || !connNextCursor.value) return
+  const nextIndex = connPageIndex.value + 1
+  connCursorStack.value = [...connCursorStack.value.slice(0, nextIndex), connNextCursor.value]
+  connPageIndex.value = nextIndex
+  void loadConnectionDetails(connNextCursor.value)
 }
 
 function confirmClear(kind: 'audit' | 'connections') {
@@ -327,7 +387,6 @@ function confirmClear(kind: 'audit' | 'connections') {
           auditFilter.page = 1
           loadAudit()
         } else {
-          connFilter.page = 1
           loadConnections()
         }
       } catch (err) {
@@ -409,11 +468,12 @@ onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
   ready = false
   nodeRequest++
+  connAbort?.abort()
+  topIpsAbort?.abort()
   if (sysTimer !== null) clearInterval(sysTimer)
 })
 
 const auditTotalPages = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditFilter.size)))
-const connTotalPages = computed(() => Math.max(1, Math.ceil(connTotal.value / connFilter.size)))
 
 const auditColumns: DataTableColumns<AuditLogItem> = [
   {
@@ -475,7 +535,7 @@ const connColumns: DataTableColumns<ConnLogItem> = [
   {
     title: '来源 IP:端口',
     key: 'src',
-    width: 175,
+    minWidth: 195,
     render: (row) => h(IpDetails, { ip: row.src_ip, port: row.src_port, geo: row.ip_geo }),
   },
 ]
@@ -563,7 +623,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
       </n-spin>
 
       <div class="pager">
-        <span>共 {{ auditTotal }} 条审计记录（默认保留 90 天）</span>
+        <span>共 {{ auditTotal }} 条</span>
         <div class="pager-btns">
           <n-button size="tiny" :disabled="auditFilter.page <= 1" @click="auditFilter.page--; loadAudit()">上一页</n-button>
           <span class="mono">{{ auditFilter.page }} / {{ auditTotalPages }}</span>
@@ -609,7 +669,6 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
         </div>
         <n-empty v-else description="暂无匹配的系统日志" size="small" style="padding: 36px 0" />
       </n-spin>
-      <div class="term-foot">面板内存环形缓冲保留最近 2000 条日志，注册密钥与重置码已自动脱敏为 ****。</div>
     </div>
 
     <!-- TAB 3: NODE -->
@@ -674,10 +733,6 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 
     <!-- TAB 4: CONNECTIONS -->
     <div v-else>
-      <n-alert type="info" :bordered="false" style="margin-bottom: 14px">
-        所有规则默认开启连接日志（可在规则编辑中按需关闭）· 默认保留 7 天，每条规则最多保留最近 10 万条。
-      </n-alert>
-
       <n-alert v-if="selectedConnRuleDisabled" type="warning" :bordered="false" style="margin-bottom: 14px">
         当前所选规则已关闭连接日志，如需继续统计来源 IP，请在「转发规则」编辑该规则并开启「记录连接日志」。
       </n-alert>
@@ -686,7 +741,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
         <div class="filter-group">
           <n-select v-model:value="connFilter.nodeId" :options="connNodeOptions" size="small" style="width: 145px" />
           <n-select v-model:value="connFilter.ruleId" :options="connRuleOptions" size="small" style="width: 175px" />
-          <n-input v-model:value="connFilter.ip" size="small" clearable placeholder="来源 IP 筛选" style="width: 155px" />
+          <n-input v-model:value="connFilter.ip" size="small" clearable placeholder="来源 IP 筛选" style="width: 155px" @keyup.enter="loadConnections()" />
           <n-select
             v-model:value="connFilter.range"
             :options="[
@@ -696,7 +751,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
             size="small"
             style="width: 120px"
           />
-          <n-button size="small" type="primary" secondary :loading="connLoading" @click="connFilter.page = 1; loadConnections()">
+          <n-button size="small" type="primary" secondary :loading="connLoading" @click="loadConnections()">
             查询
           </n-button>
         </div>
@@ -710,26 +765,28 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
               <strong>来源 IP 聚合 Top</strong>
               <n-tag size="tiny" :bordered="false">{{ connFilter.range === '24h' ? '近 24 小时' : '近 7 天' }}</n-tag>
             </div>
-            <div v-if="topIps.length > 0" class="top-ip-list">
-              <div v-for="item in visibleTopIps" :key="item.ip" class="ip-item">
-                <div class="ip-top">
-                  <div class="ip-info">
-                    <IpDetails :ip="item.ip" :geo="item.ip_geo" />
+            <n-spin :show="topIpsLoading">
+              <div v-if="topIps.length > 0" class="top-ip-list">
+                <div v-for="item in visibleTopIps" :key="item.ip" class="ip-item">
+                  <div class="ip-top">
+                    <div class="ip-info">
+                      <IpDetails :ip="item.ip" :geo="item.ip_geo" />
+                    </div>
+                    <span class="mono ip-count">{{ item.count.toLocaleString('en-US') }} 次</span>
                   </div>
-                  <span class="mono ip-count">{{ item.count.toLocaleString('en-US') }} 次</span>
+                  <div class="ip-bar">
+                    <i :style="{ width: `${Math.max(6, Math.round((item.count / maxIpCount) * 100))}%` }" />
+                  </div>
+                  <div class="ip-last">最后连接：{{ formatTime(item.last_seen) }}</div>
                 </div>
-                <div class="ip-bar">
-                  <i :style="{ width: `${Math.max(6, Math.round((item.count / maxIpCount) * 100))}%` }" />
+                <div v-if="isMobile && topIps.length > 10" class="top-ip-more">
+                  <n-button text type="primary" size="tiny" @click="mobileTopExpanded = !mobileTopExpanded">
+                    {{ mobileTopExpanded ? '收起' : `展开全部（共 ${topIps.length} 条）` }}
+                  </n-button>
                 </div>
-                <div class="ip-last">最后连接：{{ formatTime(item.last_seen) }}</div>
               </div>
-              <div v-if="isMobile && topIps.length > 10" class="top-ip-more">
-                <n-button text type="primary" size="tiny" @click="mobileTopExpanded = !mobileTopExpanded">
-                  {{ mobileTopExpanded ? '收起' : `展开全部（共 ${topIps.length} 条）` }}
-                </n-button>
-              </div>
-            </div>
-            <n-empty v-else description="暂无连接记录" size="small" style="padding: 24px 0" />
+              <n-empty v-else description="暂无连接记录" size="small" style="padding: 24px 0" />
+            </n-spin>
           </div>
         </div>
 
@@ -739,13 +796,13 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
             :columns="connColumns"
             :data="connItems"
             :loading="connLoading"
-            :row-key="(row: ConnLogItem) => `${row.ts}-${row.rule_id}-${row.src_ip}-${row.src_port}`"
-            :scroll-x="680"
+            :row-key="(row: ConnLogItem) => row.id"
+            :scroll-x="700"
             size="small"
           />
           <n-spin v-else :show="connLoading">
             <div v-if="connItems.length" class="audit-mobile-list">
-              <div v-for="row in connItems" :key="`${row.ts}-${row.rule_id}-${row.src_ip}-${row.src_port}`" class="am-card">
+              <div v-for="row in connItems" :key="row.id" class="am-card">
                 <div class="am-head">
                   <n-tag size="tiny" :bordered="false">{{ row.proto.toUpperCase() }}</n-tag>
                   <span class="mono am-ts">{{ formatTime(row.ts) }}</span>
@@ -757,11 +814,11 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
             <n-empty v-else description="暂无连接记录" size="small" style="padding: 24px 0" />
           </n-spin>
           <div class="pager">
-            <span>共 {{ connTotal }} 条连接明细</span>
+            <span>本页 {{ connItems.length }} 条</span>
             <div class="pager-btns">
-              <n-button size="tiny" :disabled="connFilter.page <= 1" @click="connFilter.page--; loadConnections()">上一页</n-button>
-              <span class="mono">{{ connFilter.page }} / {{ connTotalPages }}</span>
-              <n-button size="tiny" :disabled="connFilter.page >= connTotalPages" @click="connFilter.page++; loadConnections()">下一页</n-button>
+              <n-button size="tiny" :disabled="connPageIndex <= 0 || connLoading" @click="prevConnPage">上一页</n-button>
+              <span class="mono">第 {{ connPageIndex + 1 }} 页</span>
+              <n-button size="tiny" :disabled="!connHasMore || connLoading" @click="nextConnPage">下一页</n-button>
             </div>
           </div>
         </div>
@@ -953,6 +1010,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
   padding: 14px;
   background: var(--fg-surface-2);
   min-width: 0;
+  overflow: hidden;
 }
 
 .top-ip-head {
@@ -1000,6 +1058,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 .ip-info {
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .ip-count {
@@ -1075,7 +1134,7 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
 
 @media (max-width: 1100px) {
   .conn-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .top-ip-wrap.has-items {
@@ -1090,6 +1149,18 @@ function formatAttrs(attrs?: Record<string, unknown>): string {
   .top-ip-list {
     overflow-y: visible;
     padding-right: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .filter-group {
+    width: 100%;
+  }
+
+  .filter-group > :deep(.n-select),
+  .filter-group > :deep(.n-input) {
+    flex: 1 1 135px;
+    width: auto !important;
   }
 }
 

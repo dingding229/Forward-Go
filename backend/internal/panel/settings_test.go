@@ -166,6 +166,7 @@ func TestRetentionQueriesAndCleanupFollowLiveSettings(t *testing.T) {
 	}{
 		{`INSERT INTO audit_logs (ts,ip,username,action,target_type,target_id,detail,success) VALUES (?,'','','test.fixture','','','old',1),(?,'','','test.fixture','','','recent',1)`, []any{old, recent}},
 		{`INSERT INTO conn_logs (ts,rule_id,proto,src_ip,src_port) VALUES (?,1,'tcp','192.0.2.19',123),(?,1,'tcp','192.0.2.20',123)`, []any{now.Add(-days(5)).Unix(), recent}},
+		{`INSERT INTO conn_ip_hourly (hour_ts,rule_id,src_ip,cnt,last_seen) VALUES (?,1,'192.0.2.19',1,?),(?,1,'192.0.2.20',1,?)`, []any{(now.Add(-days(5)).Unix() / 3600) * 3600, now.Add(-days(5)).Unix(), (recent / 3600) * 3600, recent}},
 		{`INSERT INTO traffic_hourly VALUES (1,?,11,0),(1,?,22,0)`, []any{s.localHour(time.Unix(old, 0)).Unix(), s.localHour(time.Unix(recent, 0)).Unix()}},
 	} {
 		if _, err := s.db.Exec(fixture.query, fixture.args...); err != nil {

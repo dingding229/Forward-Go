@@ -317,9 +317,9 @@ const mockNodeLogs: NodeLogLine[] = [
 ]
 
 const mockConnLogs: ConnLogItem[] = [
-  { ts: now() - 12, rule_id: 1, rule_name: '香港中转-443', node_name: '香港-CN2', proto: 'tcp', src_ip: '114.242.19.88', src_port: 58312 },
-  { ts: now() - 19, rule_id: 3, rule_name: '游戏加速-UDP', node_name: '东京-BGP', proto: 'udp', src_ip: '183.192.44.105', src_port: 49104 },
-  { ts: now() - 45, rule_id: 1, rule_name: '香港中转-443', node_name: '香港-CN2', proto: 'tcp', src_ip: '183.192.44.105', src_port: 51280 },
+  { id: 1, ts: now() - 12, rule_id: 1, rule_name: '香港中转-443', node_name: '香港-CN2', proto: 'tcp', src_ip: '114.242.19.88', src_port: 58312 },
+  { id: 2, ts: now() - 19, rule_id: 3, rule_name: '游戏加速-UDP', node_name: '东京-BGP', proto: 'udp', src_ip: '183.192.44.105', src_port: 49104 },
+  { id: 3, ts: now() - 45, rule_id: 1, rule_name: '香港中转-443', node_name: '香港-CN2', proto: 'tcp', src_ip: '183.192.44.105', src_port: 51280 },
 ]
 
 const mockTopIps: TopIpItem[] = [

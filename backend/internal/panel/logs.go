@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -343,62 +345,256 @@ func (s *server) systemLogs(w http.ResponseWriter, r *http.Request) error {
 }
 
 type connItem struct {
+	ID    int64       `json:"id"`
 	IPGeo *ipgeo.Info `json:"ip_geo,omitempty"`
 	proto.ConnEvent
 	RuleName string `json:"rule_name"`
 	NodeName string `json:"node_name"`
 }
 
-const connFrom = "FROM conn_logs c JOIN rules r ON r.id=c.rule_id JOIN nodes n ON n.id=r.node_id"
+type connPage struct {
+	Items      []connItem `json:"items"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+	HasMore    bool       `json:"has_more"`
+}
 
-func connFilters(q url.Values, f *where) error {
-	for _, p := range []struct{ key, col string }{{"node_id", "n.id"}, {"rule_id", "c.rule_id"}} {
-		if q.Has(p.key) {
-			id, err := queryInt(q, p.key, 0, 1, 1<<62)
+type topIPItem struct {
+	IPGeo *ipgeo.Info `json:"ip_geo,omitempty"`
+	IP    string      `json:"ip"`
+	Count int64       `json:"count"`
+	Seen  int64       `json:"last_seen"`
+}
+
+type topIPCacheEntry struct {
+	expires time.Time
+	items   []topIPItem
+}
+
+type ruleMetaInfo struct {
+	ruleName string
+	nodeName string
+	nodeID   int64
+}
+
+const topIPCacheTTL = 15 * time.Second
+
+func (s *server) loadRuleMeta(ctx context.Context) (map[int64]ruleMetaInfo, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT r.id,r.name,n.name,n.id FROM rules r JOIN nodes n ON n.id=r.node_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]ruleMetaInfo{}
+	for rows.Next() {
+		var id int64
+		var m ruleMetaInfo
+		if err := rows.Scan(&id, &m.ruleName, &m.nodeName, &m.nodeID); err != nil {
+			return nil, err
+		}
+		out[id] = m
+	}
+	return out, rows.Err()
+}
+
+func parseConnCursor(raw string) (int64, int64, bool, error) {
+	if raw == "" {
+		return 0, 0, false, nil
+	}
+	a, b, ok := strings.Cut(raw, ":")
+	if !ok {
+		return 0, 0, false, bad("cursor 参数无效")
+	}
+	ts, err1 := strconv.ParseInt(a, 10, 64)
+	id, err2 := strconv.ParseInt(b, 10, 64)
+	if err1 != nil || err2 != nil || ts < 0 || ts > lastUnix || id < 1 {
+		return 0, 0, false, bad("cursor 参数无效")
+	}
+	return ts, id, true, nil
+}
+
+func parseConnFilterParams(q url.Values) (nodeID, ruleID int64, ip string, err error) {
+	if q.Has("node_id") {
+		if nodeID, err = queryInt(q, "node_id", 0, 1, 1<<62); err != nil {
+			return
+		}
+	}
+	if q.Has("rule_id") {
+		if ruleID, err = queryInt(q, "rule_id", 0, 1, 1<<62); err != nil {
+			return
+		}
+	}
+	if raw := q.Get("ip"); raw != "" {
+		if ip, err = parseIP(raw); err != nil {
+			return
+		}
+	}
+	return
+}
+
+func (s *server) invalidateTopIPCache() {
+	s.topIPCacheMu.Lock()
+	clear(s.topIPCache)
+	s.topIPCacheMu.Unlock()
+}
+
+func (s *server) queryConnRows(ctx context.Context, query string, args []any, meta map[int64]ruleMetaInfo) ([]connItem, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []connItem{}
+	for rows.Next() {
+		var c connItem
+		if err := rows.Scan(&c.ID, &c.TS, &c.RuleID, &c.Proto, &c.SrcIP, &c.SrcPort); err != nil {
+			return nil, err
+		}
+		if m, ok := meta[c.RuleID]; ok {
+			c.RuleName = m.ruleName
+			c.NodeName = m.nodeName
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *server) connectionLogs(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	size, err := queryInt(q, "size", 100, 1, 200)
+	if err != nil {
+		return err
+	}
+	cursorTS, cursorID, hasCursor, err := parseConnCursor(q.Get("cursor"))
+	if err != nil {
+		return err
+	}
+	nodeID, ruleID, ip, err := parseConnFilterParams(q)
+	if err != nil {
+		return err
+	}
+	earliest := time.Now().Add(-days(s.settings().ConnDays)).Unix()
+	from, err := queryInt(q, "from", earliest, 0, lastUnix)
+	if err != nil {
+		return err
+	}
+	to, err := queryInt(q, "to", lastUnix, 0, lastUnix)
+	if err != nil {
+		return err
+	}
+	if from > to {
+		return bad("from 不能晚于 to")
+	}
+	from = max(from, earliest)
+
+	meta, err := s.loadRuleMeta(r.Context())
+	if err != nil {
+		return err
+	}
+	if ruleID > 0 {
+		m, ok := meta[ruleID]
+		if !ok || (nodeID > 0 && m.nodeID != nodeID) {
+			output(w, 200, connPage{Items: []connItem{}})
+			return nil
+		}
+	}
+	var nodeRules []int64
+	if nodeID > 0 && ruleID == 0 {
+		for id, m := range meta {
+			if m.nodeID == nodeID {
+				nodeRules = append(nodeRules, id)
+			}
+		}
+		if len(nodeRules) == 0 {
+			output(w, 200, connPage{Items: []connItem{}})
+			return nil
+		}
+		if len(nodeRules) == 1 {
+			ruleID = nodeRules[0]
+			nodeRules = nil
+		} else {
+			slices.Sort(nodeRules)
+		}
+	}
+
+	limit := size + 1
+	var items []connItem
+	if len(nodeRules) > 0 && ip == "" && len(nodeRules) <= 64 {
+		// Per-rule top-K using conn_rule_ts(rule_id, ts DESC, id DESC) avoids temp B-tree sorts.
+		for _, rid := range nodeRules {
+			f := where{sql: " WHERE rule_id=? AND ts BETWEEN ? AND ?", args: []any{rid, from, to}}
+			if hasCursor {
+				f.add("(ts,id)<(?,?)", cursorTS, cursorID)
+			}
+			part, err := s.queryConnRows(r.Context(), "SELECT id,ts,rule_id,proto,src_ip,src_port FROM conn_logs"+f.sql+" ORDER BY ts DESC,id DESC LIMIT ?", append(f.args, limit), meta)
 			if err != nil {
 				return err
 			}
-			f.add(p.col+"=?", id)
+			items = append(items, part...)
 		}
-	}
-	if ip := q.Get("ip"); ip != "" {
-		v, err := parseIP(ip)
+		slices.SortFunc(items, func(a, b connItem) int {
+			if a.TS != b.TS {
+				if a.TS > b.TS {
+					return -1
+				}
+				return 1
+			}
+			if a.ID > b.ID {
+				return -1
+			}
+			if a.ID < b.ID {
+				return 1
+			}
+			return 0
+		})
+	} else {
+		f := where{sql: " WHERE 1=1"}
+		if ruleID > 0 {
+			f.add("rule_id=?", ruleID)
+		} else if len(nodeRules) > 0 {
+			placeholders := strings.Repeat("?,", len(nodeRules))
+			placeholders = placeholders[:len(placeholders)-1]
+			args := make([]any, len(nodeRules))
+			for i, rid := range nodeRules {
+				args[i] = rid
+			}
+			f.add("rule_id IN ("+placeholders+")", args...)
+		}
+		if ip != "" {
+			f.add("src_ip=?", ip)
+		}
+		f.add("ts BETWEEN ? AND ?", from, to)
+		if hasCursor {
+			f.add("(ts,id)<(?,?)", cursorTS, cursorID)
+		}
+		items, err = s.queryConnRows(r.Context(), "SELECT id,ts,rule_id,proto,src_ip,src_port FROM conn_logs"+f.sql+" ORDER BY ts DESC,id DESC LIMIT ?", append(f.args, limit), meta)
 		if err != nil {
 			return err
 		}
-		f.add("c.src_ip=?", v)
 	}
-	return nil
-}
-func (s *server) connectionLogs(w http.ResponseWriter, r *http.Request) error {
-	q := r.URL.Query()
-	n, off, err := pageValues(q, 100)
-	if err != nil {
-		return err
+
+	hasMore := int64(len(items)) > size
+	if hasMore {
+		items = items[:size]
 	}
-	f := where{sql: " WHERE 1=1"}
-	if err = connFilters(q, &f); err != nil {
-		return err
+	for i := range items {
+		items[i].IPGeo = s.geo.Lookup(items[i].SrcIP)
 	}
-	if err = f.bounds(q, "c.ts", time.Now().Add(-days(s.settings().ConnDays)).Unix()); err != nil {
-		return err
-	}
-	out, err := queryPage(r, s.db, "c.ts,c.rule_id,c.proto,c.src_ip,c.src_port,r.name,n.name", connFrom, " ORDER BY c.ts DESC,c.id DESC", f, n, off, func(row *sql.Rows) (c connItem, err error) {
-		err = row.Scan(&c.TS, &c.RuleID, &c.Proto, &c.SrcIP, &c.SrcPort, &c.RuleName, &c.NodeName)
-		c.IPGeo = s.geo.Lookup(c.SrcIP)
-		return
-	})
-	if err != nil {
-		return err
+	out := connPage{Items: items, HasMore: hasMore}
+	if hasMore && len(items) > 0 {
+		last := items[len(items)-1]
+		out.NextCursor = fmt.Sprintf("%d:%d", last.TS, last.ID)
 	}
 	output(w, 200, out)
 	return nil
 }
+
 func (s *server) topConnectionIPs(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
+	rangeKey := q.Get("range")
 	age := 24 * time.Hour
-	switch q.Get("range") {
+	switch rangeKey {
 	case "", "24h":
+		rangeKey = "24h"
 	case "7d":
 		age = min(days(7), days(s.settings().ConnDays))
 	default:
@@ -408,25 +604,79 @@ func (s *server) topConnectionIPs(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	f := where{sql: " WHERE 1=1"}
-	if err = connFilters(q, &f); err != nil {
+	nodeID, ruleID, ip, err := parseConnFilterParams(q)
+	if err != nil {
 		return err
 	}
-	f.add("c.ts>=?", time.Now().Add(-age).Unix())
-	rows, err := s.db.QueryContext(r.Context(), "SELECT c.src_ip,COUNT(*),MAX(c.ts) "+connFrom+f.sql+" GROUP BY c.src_ip ORDER BY COUNT(*) DESC,MAX(c.ts) DESC,c.src_ip LIMIT ?", append(f.args, limit)...)
+
+	connDays := s.settings().ConnDays
+	cacheKey := fmt.Sprintf("%s|%d|%d|%d|%s|%d", rangeKey, connDays, nodeID, ruleID, ip, limit)
+	now := time.Now()
+	s.topIPCacheMu.Lock()
+	if entry, ok := s.topIPCache[cacheKey]; ok && now.Before(entry.expires) {
+		cached := entry.items
+		s.topIPCacheMu.Unlock()
+		output(w, 200, cached)
+		return nil
+	}
+	s.topIPCacheMu.Unlock()
+
+	meta, err := s.loadRuleMeta(r.Context())
+	if err != nil {
+		return err
+	}
+	if ruleID > 0 {
+		m, ok := meta[ruleID]
+		if !ok || (nodeID > 0 && m.nodeID != nodeID) {
+			output(w, 200, []topIPItem{})
+			return nil
+		}
+	}
+	var nodeRules []int64
+	if nodeID > 0 && ruleID == 0 {
+		for id, m := range meta {
+			if m.nodeID == nodeID {
+				nodeRules = append(nodeRules, id)
+			}
+		}
+		if len(nodeRules) == 0 {
+			output(w, 200, []topIPItem{})
+			return nil
+		}
+		if len(nodeRules) == 1 {
+			ruleID = nodeRules[0]
+			nodeRules = nil
+		} else {
+			slices.Sort(nodeRules)
+		}
+	}
+
+	cutoffTS := now.Add(-age).Unix()
+	cutoffHour := (cutoffTS / 3600) * 3600
+	f := where{sql: " WHERE hour_ts>=? AND last_seen>=?", args: []any{cutoffHour, cutoffTS}}
+	if ruleID > 0 {
+		f.add("rule_id=?", ruleID)
+	} else if len(nodeRules) > 0 {
+		placeholders := strings.Repeat("?,", len(nodeRules))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(nodeRules))
+		for i, rid := range nodeRules {
+			args[i] = rid
+		}
+		f.add("rule_id IN ("+placeholders+")", args...)
+	}
+	if ip != "" {
+		f.add("src_ip=?", ip)
+	}
+
+	rows, err := s.db.QueryContext(r.Context(), "SELECT src_ip,SUM(cnt),MAX(last_seen) FROM conn_ip_hourly"+f.sql+" GROUP BY src_ip ORDER BY SUM(cnt) DESC,MAX(last_seen) DESC,src_ip LIMIT ?", append(f.args, limit)...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	type item struct {
-		IPGeo *ipgeo.Info `json:"ip_geo,omitempty"`
-		IP    string      `json:"ip"`
-		Count int64       `json:"count"`
-		Seen  int64       `json:"last_seen"`
-	}
-	out := []item{}
+	out := []topIPItem{}
 	for rows.Next() {
-		var i item
+		var i topIPItem
 		if err := rows.Scan(&i.IP, &i.Count, &i.Seen); err != nil {
 			return err
 		}
@@ -436,6 +686,24 @@ func (s *server) topConnectionIPs(w http.ResponseWriter, r *http.Request) error 
 	if err = rows.Err(); err != nil {
 		return err
 	}
+
+	s.topIPCacheMu.Lock()
+	if s.topIPCache == nil {
+		s.topIPCache = map[string]topIPCacheEntry{}
+	}
+	if len(s.topIPCache) >= 64 {
+		for k, v := range s.topIPCache {
+			if !now.Before(v.expires) {
+				delete(s.topIPCache, k)
+			}
+		}
+		if len(s.topIPCache) >= 64 {
+			clear(s.topIPCache)
+		}
+	}
+	s.topIPCache[cacheKey] = topIPCacheEntry{expires: now.Add(topIPCacheTTL), items: out}
+	s.topIPCacheMu.Unlock()
+
 	output(w, 200, out)
 	return nil
 }
@@ -458,9 +726,23 @@ func (s *server) clearLogs(kind string) endpoint {
 		if err != nil {
 			return err
 		}
+		if kind == "connections" {
+			_, _ = s.db.ExecContext(r.Context(), `DELETE FROM conn_ip_hourly WHERE hour_ts<?`, (before/3600)*3600)
+			s.invalidateTopIPCache()
+		}
 		output(w, 200, map[string]any{"ok": true, "deleted": n})
 		return nil
 	}
+}
+
+type connHourlyKey struct {
+	hour   int64
+	ruleID int64
+	srcIP  string
+}
+type connHourlyAgg struct {
+	cnt      int64
+	lastSeen int64
 }
 
 func storeConnections(tx *sql.Tx, node int64, report proto.Report, now time.Time, low int64) error {
@@ -474,6 +756,7 @@ func storeConnections(tx *sql.Tx, node int64, report proto.Report, now time.Time
 		}
 		defer ins.Close()
 		touched := map[int64]bool{}
+		hourly := map[connHourlyKey]connHourlyAgg{}
 		high := now.Add(5 * time.Minute).Unix()
 		for _, v := range report.Conns {
 			if v.TS < low || v.TS > high || v.RuleID < 1 || v.SrcPort == 0 || v.Proto != "tcp" && v.Proto != "udp" {
@@ -493,6 +776,25 @@ func storeConnections(tx *sql.Tx, node int64, report proto.Report, now time.Time
 			}
 			if n > 0 {
 				touched[v.RuleID] = true
+				k := connHourlyKey{(v.TS / 3600) * 3600, v.RuleID, ip}
+				agg := hourly[k]
+				agg.cnt++
+				if v.TS > agg.lastSeen {
+					agg.lastSeen = v.TS
+				}
+				hourly[k] = agg
+			}
+		}
+		if len(hourly) > 0 {
+			up, err := tx.Prepare(`INSERT INTO conn_ip_hourly(hour_ts,rule_id,src_ip,cnt,last_seen) VALUES(?,?,?,?,?) ON CONFLICT(hour_ts,rule_id,src_ip) DO UPDATE SET cnt=cnt+excluded.cnt,last_seen=MAX(last_seen,excluded.last_seen)`)
+			if err != nil {
+				return err
+			}
+			defer up.Close()
+			for k, agg := range hourly {
+				if _, err := up.Exec(k.hour, k.ruleID, k.srcIP, agg.cnt, agg.lastSeen); err != nil {
+					return err
+				}
 			}
 		}
 		for id := range touched {
@@ -516,7 +818,13 @@ func (s *server) expireHistory(ctx context.Context, now time.Time) {
 	for _, job := range []struct {
 		sql string
 		age time.Duration
-	}{{`DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, days(cfg.AuditDays)}, {`DELETE FROM conn_logs WHERE id IN (SELECT id FROM conn_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, days(cfg.ConnDays)}, {`DELETE FROM health_history WHERE rowid IN (SELECT rowid FROM health_history WHERE bucket<? ORDER BY bucket LIMIT 10000)`, healthAge}, {`DELETE FROM traffic_hourly WHERE (rule_id,hour_ts) IN (SELECT rule_id,hour_ts FROM traffic_hourly WHERE hour_ts<? ORDER BY hour_ts LIMIT 10000)`, days(cfg.TrafficDays)}} {
+	}{
+		{`DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, days(cfg.AuditDays)},
+		{`DELETE FROM conn_logs WHERE id IN (SELECT id FROM conn_logs WHERE ts<? ORDER BY ts LIMIT 10000)`, days(cfg.ConnDays)},
+		{`DELETE FROM conn_ip_hourly WHERE (hour_ts,rule_id,src_ip) IN (SELECT hour_ts,rule_id,src_ip FROM conn_ip_hourly WHERE hour_ts<? ORDER BY hour_ts LIMIT 10000)`, days(cfg.ConnDays) + time.Hour},
+		{`DELETE FROM health_history WHERE rowid IN (SELECT rowid FROM health_history WHERE bucket<? ORDER BY bucket LIMIT 10000)`, healthAge},
+		{`DELETE FROM traffic_hourly WHERE (rule_id,hour_ts) IN (SELECT rule_id,hour_ts FROM traffic_hourly WHERE hour_ts<? ORDER BY hour_ts LIMIT 10000)`, days(cfg.TrafficDays)},
+	} {
 		for ctx.Err() == nil {
 			res, err := s.db.ExecContext(ctx, job.sql, now.Add(-job.age).Unix())
 			if err != nil {

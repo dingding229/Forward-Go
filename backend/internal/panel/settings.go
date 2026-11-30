@@ -392,6 +392,7 @@ func (s *server) putRetentionSettings(w http.ResponseWriter, r *http.Request) er
 	if err := s.storeSettings(r.Context(), &cfg, fields); err != nil {
 		return err
 	}
+	s.invalidateTopIPCache()
 	changedSettings(r, old, cfg.retentionSettings)
 	output(w, 200, cfg.retentionSettings)
 	return nil
