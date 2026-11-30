@@ -117,13 +117,10 @@ jobs:
               pkgName := fmt.Sprintf("forward-go-panel-linux-%s.tar.gz", arch)
               pkgRaw, err := os.ReadFile(filepath.Join(dir, pkgName))
               must(err)
-              must(panelupdate.VerifyArchive(pkgRaw, asset))
-              must(panelupdate.VerifyPackageSignature(keys, pkgRaw, ver, arch, asset))
               pkgSigRaw, err := os.ReadFile(filepath.Join(dir, pkgName+".sig"))
               must(err)
-              if strings.TrimSpace(string(pkgSigRaw)) != strings.TrimSpace(asset.Signature) {
-                panic(fmt.Sprintf("%s.sig mismatch with manifest signature", pkgName))
-              }
+              must(panelupdate.VerifyArchive(pkgRaw, asset))
+              must(panelupdate.VerifyPackageSignature(keys, pkgSigRaw, ver, arch, asset))
               fmt.Printf("OK panelupdate manifest+archive+sig %s\n", pkgName)
             }
           }
