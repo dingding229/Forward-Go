@@ -32,12 +32,11 @@ jobs:
           echo "Downloaded assets: $COUNT"
           test "$COUNT" -eq 17
 
-          (cd /tmp/t29-release && sha256sum -c checksums.txt)
-
           cat <<'EOF' > backend/cmd/t29verify_tmp.go
           package main
 
           import (
+            "crypto/sha256"
             "fmt"
             "os"
             "path/filepath"
@@ -80,6 +79,34 @@ jobs:
               }
             }
 
+            csRaw, err := os.ReadFile(filepath.Join(dir, "checksums.txt"))
+            must(err)
+            csCount := 0
+            for _, line := range strings.Split(strings.TrimSpace(string(csRaw)), "\n") {
+              fields := strings.Fields(line)
+              if len(fields) != 3 {
+                panic(fmt.Sprintf("unexpected checksums.txt line: %q", line))
+              }
+              wantHash, relPath, sig := fields[0], fields[1], fields[2]
+              parts := strings.Split(relPath, "/")
+              if len(parts) != 2 {
+                panic(fmt.Sprintf("unexpected path in checksums.txt: %q", relPath))
+              }
+              arch, tool := parts[0], parts[1]
+              raw, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("%s-linux-%s", tool, arch)))
+              must(err)
+              gotHash := fmt.Sprintf("%x", sha256.Sum256(raw))
+              if gotHash != wantHash {
+                panic(fmt.Sprintf("checksum mismatch for %s: got %s want %s", relPath, gotHash, wantHash))
+              }
+              must(seal.Verify(keys, raw, sig, tool, arch, ver))
+              csCount++
+              fmt.Printf("OK checksums.txt %s sha256+sig\n", relPath)
+            }
+            if csCount != 4 {
+              panic(fmt.Sprintf("expected 4 checksums entries, got %d", csCount))
+            }
+
             manifestRaw, err := os.ReadFile(filepath.Join(dir, "forward-go-release.json"))
             must(err)
             manifestSig, err := os.ReadFile(filepath.Join(dir, "forward-go-release.json.sig"))
@@ -92,6 +119,11 @@ jobs:
               must(err)
               must(panelupdate.VerifyArchive(pkgRaw, asset))
               must(panelupdate.VerifyPackageSignature(keys, pkgRaw, ver, arch, asset))
+              pkgSigRaw, err := os.ReadFile(filepath.Join(dir, pkgName+".sig"))
+              must(err)
+              if strings.TrimSpace(string(pkgSigRaw)) != strings.TrimSpace(asset.Signature) {
+                panic(fmt.Sprintf("%s.sig mismatch with manifest signature", pkgName))
+              }
               fmt.Printf("OK panelupdate manifest+archive+sig %s\n", pkgName)
             }
           }
