@@ -188,9 +188,9 @@ jobs:
         run: |
           set -euo pipefail
           echo "=== /var/lib/forward-go tree after upgrade ==="
-          find "$PWD/t29-data" -maxdepth 4 -ls
+          sudo find "$PWD/t29-data" -maxdepth 4 -ls
 
-          BACKUP_FILES=$(find "$PWD/t29-data" -type f -name 'forward-go-pre-upgrade-2.4.3-*.sqlite')
+          BACKUP_FILES=$(sudo find "$PWD/t29-data" -type f -name 'forward-go-pre-upgrade-2.4.3-*.sqlite')
           echo "BACKUP_FILES=$BACKUP_FILES"
           test -n "$BACKUP_FILES"
 
